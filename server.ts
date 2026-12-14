@@ -1,28 +1,30 @@
 import express from "express";
 import { createServer as createViteServer } from "vite";
-import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
 import * as booking from "./server/booking.ts";
-import { HttpError } from "./server/booking.ts";
+import { HttpError, UniqueViolation } from "./server/booking.ts";
+import { openFromEnv } from "./server/db.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Initialize database (TT-001: move off container-local SQLite before launch)
-const db = new Database("appointments.db");
-booking.initDb(db);
+// Database: Cloud SQL PostgreSQL when DATABASE_URL is set, otherwise a local
+// SQLite file (development only; wiped on every Cloud Run deploy). TT-001.
+const db = openFromEnv();
 
 // Wraps a route so thrown HttpErrors become JSON error responses.
 const handle = (fn: (req: express.Request) => unknown, status = 200) =>
-  (req: express.Request, res: express.Response) => {
+  async (req: express.Request, res: express.Response) => {
     try {
-      const result = fn(req);
+      const result = await fn(req);
       res.status(status).json(result ?? { success: true });
       deliver(); // send any SMS the request queued
     } catch (err) {
       if (err instanceof HttpError) {
         res.status(err.status).json({ error: err.message });
+      } else if (err instanceof UniqueViolation) {
+        res.status(409).json({ error: "That was just changed by someone else. Please refresh and try again." });
       } else {
         console.error(err);
         res.status(500).json({ error: "Something went wrong" });
@@ -48,6 +50,22 @@ const smsSender: booking.SmsSender | null = TWILIO_ACCOUNT_SID && TWILIO_AUTH_TO
   : null;
 console.log(smsSender ? "SMS: sending via Twilio" : "SMS: not configured, messages are logged only");
 
+// Email (password reset links): Resend when RESEND_API_KEY and EMAIL_FROM are
+// set. Without them, reset links are written to the server log only, which
+// only people with access to the Google Cloud project can read.
+const { RESEND_API_KEY, EMAIL_FROM } = process.env;
+const emailSender: booking.EmailSender | null = RESEND_API_KEY && EMAIL_FROM
+  ? async (to, subject, text) => {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject, text }),
+      });
+      if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    }
+  : null;
+console.log(emailSender ? "Email: sending via Resend" : "Email: not configured, reset links go to the server log only");
+
 let delivering = false;
 const deliver = () => {
   if (delivering) return;
@@ -59,12 +77,12 @@ const deliver = () => {
 // reminders). Cloud Run may pause idle instances, so they also run on API
 // traffic and via POST /api/jobs/run (for Cloud Scheduler, see TT-027).
 let lastJobRun = 0;
-const runJobs = () => {
+const runJobs = async () => {
   lastJobRun = Date.now();
-  try { booking.runDueJobs(db); } catch (err) { console.error("Scheduled jobs failed", err); }
+  try { await booking.runDueJobs(db); } catch (err) { console.error("Scheduled jobs failed", err); }
   deliver();
 };
-setInterval(runJobs, 60_000).unref();
+setInterval(() => void runJobs(), 60_000).unref();
 
 const userOf = (req: express.Request) => booking.verifyToken(db, req.headers.authorization);
 const idOf = (req: express.Request) => Number(req.params.id);
@@ -75,9 +93,12 @@ async function startServer() {
   // 🛠️ DYNAMIC PORT: Cloud Run will provide this via environment variable
   const PORT = process.env.PORT || 3000;
 
+  // Create tables and add new columns before taking any traffic.
+  await booking.initDb(db);
+
   app.use(express.json());
   app.use("/api", (req, res, next) => {
-    if (Date.now() - lastJobRun > 60_000) runJobs();
+    if (Date.now() - lastJobRun > 60_000) void runJobs();
     next();
   });
 
@@ -87,16 +108,20 @@ async function startServer() {
 
   // Settings
   app.get("/api/settings", handle(() => booking.getPublicSettings(db)));
-  app.get("/api/settings/admin", handle(req => booking.getAdminSettings(db, userOf(req))));
-  app.post("/api/settings", handle(req => booking.updateSetting(db, userOf(req), req.body?.key, req.body?.value)));
+  app.get("/api/settings/admin", handle(async req => booking.getAdminSettings(db, await userOf(req))));
+  app.post("/api/settings", handle(async req => booking.updateSetting(db, await userOf(req), req.body?.key, req.body?.value)));
 
   // Staff sign-in
   app.post("/api/auth/login", handle(req => booking.login(db, req.body)));
-  app.get("/api/auth/me", handle(req => {
-    const user = userOf(req);
+  app.get("/api/auth/me", handle(async req => {
+    const user = await userOf(req);
     if (!user) throw new HttpError(401, "Please sign in");
     return user;
   }));
+
+  // Forgotten password: email a one-time reset link, then set a new password with it.
+  app.post("/api/auth/forgot", handle(req => booking.requestPasswordReset(db, req.body, emailSender)));
+  app.post("/api/auth/reset", handle(req => booking.resetPassword(db, req.body)));
 
   // Customer booking (no sign-in; a booking is identified by its code + phone number)
   app.post("/api/appointments", handle(req => booking.createAppointment(db, req.body), 201));
@@ -105,36 +130,38 @@ async function startServer() {
   app.post("/api/bookings/confirm", handle(req => booking.confirmAttendance(db, req.body?.ref, req.body?.phone)));
 
   // Staff appointment management (admin: all; barber: own only)
-  app.get("/api/appointments", handle(req => booking.listAppointments(db, userOf(req))));
-  app.patch("/api/appointments/:id", handle(req => booking.updateAppointment(db, userOf(req), idOf(req), req.body)));
-  app.delete("/api/appointments/:id", handle(req => booking.deleteAppointment(db, userOf(req), idOf(req))));
+  app.get("/api/appointments", handle(async req => booking.listAppointments(db, await userOf(req))));
+  app.patch("/api/appointments/:id", handle(async req => booking.updateAppointment(db, await userOf(req), idOf(req), req.body)));
+  app.delete("/api/appointments/:id", handle(async req => booking.deleteAppointment(db, await userOf(req), idOf(req))));
 
   // Open slots for one barber on one date (customer booking form)
   app.get("/api/availability", handle(req => booking.getAvailability(db, req.query.barber_id, req.query.date)));
+  // Days a customer can pick for one barber (booking calendar)
+  app.get("/api/availability/days", handle(req => booking.getAvailableDays(db, req.query.barber_id)));
 
   // Barber availability (barber: own; admin: anyone)
-  app.get("/api/barbers/:id/availability", handle(req => booking.getBarberAvailability(db, userOf(req), idOf(req))));
-  app.put("/api/barbers/:id/availability", handle(req => booking.updateBarberAvailability(db, userOf(req), idOf(req), req.body)));
-  app.post("/api/barbers/:id/time-off", handle(req => booking.addTimeOff(db, userOf(req), idOf(req), req.body), 201));
-  app.delete("/api/barbers/:id/time-off/:timeOffId", handle(req =>
-    booking.removeTimeOff(db, userOf(req), idOf(req), Number(req.params.timeOffId))));
+  app.get("/api/barbers/:id/availability", handle(async req => booking.getBarberAvailability(db, await userOf(req), idOf(req))));
+  app.put("/api/barbers/:id/availability", handle(async req => booking.updateBarberAvailability(db, await userOf(req), idOf(req), req.body)));
+  app.post("/api/barbers/:id/time-off", handle(async req => booking.addTimeOff(db, await userOf(req), idOf(req), req.body), 201));
+  app.delete("/api/barbers/:id/time-off/:timeOffId", handle(async req =>
+    booking.removeTimeOff(db, await userOf(req), idOf(req), Number(req.params.timeOffId))));
 
   // Barbers (list is public for the booking form; changes are admin-only)
-  app.get("/api/barbers", handle(req => booking.listBarbers(db, userOf(req))));
-  app.post("/api/barbers", handle(req => booking.createBarber(db, userOf(req), req.body), 201));
-  app.patch("/api/barbers/:id", handle(req => booking.updateBarber(db, userOf(req), idOf(req), req.body)));
-  app.delete("/api/barbers/:id", handle(req => booking.deleteBarber(db, userOf(req), idOf(req), req.body)));
+  app.get("/api/barbers", handle(async req => booking.listBarbers(db, await userOf(req))));
+  app.post("/api/barbers", handle(async req => booking.createBarber(db, await userOf(req), req.body), 201));
+  app.patch("/api/barbers/:id", handle(async req => booking.updateBarber(db, await userOf(req), idOf(req), req.body)));
+  app.delete("/api/barbers/:id", handle(async req => booking.deleteBarber(db, await userOf(req), idOf(req), req.body)));
 
   // SMS log (admin)
-  app.get("/api/messages", handle(req => booking.listMessages(db, userOf(req))));
+  app.get("/api/messages", handle(async req => booking.listMessages(db, await userOf(req))));
 
   // For Cloud Scheduler: runs the time-based rules. Requires JOB_TOKEN.
-  app.post("/api/jobs/run", (req, res) => {
+  app.post("/api/jobs/run", async (req, res) => {
     if (!process.env.JOB_TOKEN || req.headers["x-job-token"] !== process.env.JOB_TOKEN) {
       res.status(403).json({ error: "Forbidden" });
       return;
     }
-    runJobs();
+    await runJobs();
     res.json({ success: true });
   });
 

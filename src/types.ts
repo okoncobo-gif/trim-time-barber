@@ -4,6 +4,7 @@ export interface Barber {
   specialty: string;
   has_login?: boolean;   // only returned to the admin
   phone?: string | null; // only returned to the admin
+  email?: string | null; // only returned to the admin (for password reset links)
   max_days_ahead: number;
   accepts_premium: boolean;
 }
@@ -34,6 +35,15 @@ export interface DaySlots {
   premium_fee: string;
   slots: { time: string; kind: 'normal' | 'premium' }[];
   message?: string;
+}
+
+// Days a customer can pick for one barber (booking calendar).
+export interface AvailableDays {
+  barber_id: number;
+  today: string;
+  max_date: string;
+  max_days_ahead: number;
+  open_dates: string[];
 }
 
 export type AppointmentStatus = 'pending' | 'confirmed' | 'cancelled';

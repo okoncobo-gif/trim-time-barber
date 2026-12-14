@@ -1,8 +1,15 @@
-// Run with: npm test   (Node 22+; uses Node's built-in SQLite, no packages needed)
-import { test } from "node:test";
+// Run with: npm test   (Node 22+; uses Node's built-in SQLite, no setup needed)
+//
+// To run the same tests against PostgreSQL as well, point TEST_DATABASE_URL at
+// an empty database you don't mind the tests writing to, e.g.
+//   TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/trimtime_test npm test
+// Each test gets its own schema there, dropped at the end.
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import crypto from "node:crypto";
+import pg from "pg";
 import * as b from "../server/booking.ts";
+import { openSqlite, openPostgres, type Db } from "../server/db.ts";
 
 // Fixed "now": Tue 2026-11-10 10:00 in Chicago (UTC-6) = 16:00 UTC.
 const NOW = Date.UTC(2026, 10, 10, 16, 0);
@@ -11,302 +18,481 @@ const admin: b.SessionUser = { role: "admin", barber_id: null, name: "Admin" };
 const marcus: b.SessionUser = { role: "barber", barber_id: 1, name: "Marcus" };
 const devon: b.SessionUser = { role: "barber", barber_id: 2, name: "Devon" };
 
-function setup() {
-  const db = new DatabaseSync(":memory:");
-  b.initDb(db as any);
-  return db as any;
+const PG_URL = process.env.TEST_DATABASE_URL;
+const opened: Db[] = [];
+const schemas: string[] = [];
+let pgAdmin: pg.Pool | undefined;
+
+// A fresh, empty database (SQLite in memory, or a new Postgres schema), without the app's tables.
+async function emptyDb(): Promise<Db> {
+  if (!PG_URL) {
+    const db = openSqlite(":memory:");
+    opened.push(db);
+    return db;
+  }
+  pgAdmin ??= new pg.Pool({ connectionString: PG_URL, max: 1 });
+  const schema = `t_${crypto.randomBytes(6).toString("hex")}`;
+  await pgAdmin.query(`CREATE SCHEMA ${schema}`);
+  schemas.push(schema);
+  const url = new URL(PG_URL);
+  url.searchParams.set("options", `-c search_path=${schema}`);
+  const db = openPostgres(url.toString());
+  opened.push(db);
+  return db;
 }
 
-function book(db: any, over: any = {}, now = NOW) {
+after(async () => {
+  for (const db of opened) await db.close();
+  if (pgAdmin) {
+    for (const s of schemas) await pgAdmin.query(`DROP SCHEMA ${s} CASCADE`);
+    await pgAdmin.end();
+  }
+});
+
+async function setup() {
+  const db = await emptyDb();
+  await b.initDb(db);
+  return db;
+}
+
+function book(db: Db, over: any = {}, now = NOW) {
   return b.createAppointment(db, {
     customer_name: "Sam", customer_phone: "(555) 123-4567",
     date: "2026-11-11", time: "14:00", barber_id: 1, ...over,
   }, now);
 }
-const idOf = (db: any, ref: string) => b.listAppointments(db, admin, NOW).find((a: any) => a.ref === ref).id;
-const msgs = (db: any, kind?: string) => b.listMessages(db, admin).filter((m: any) => !kind || m.kind === kind);
+const idOf = async (db: Db, ref: string) => (await b.listAppointments(db, admin, NOW)).find((a: any) => a.ref === ref).id;
+const msgs = async (db: Db, kind?: string) => (await b.listMessages(db, admin)).filter((m: any) => !kind || m.kind === kind);
 
-const expectHttp = (fn: () => unknown, status: number) =>
-  assert.throws(fn, (e: any) => e instanceof b.HttpError && e.status === status);
+const expectHttp = (p: Promise<unknown>, status: number) =>
+  assert.rejects(p, (e: any) => e instanceof b.HttpError && e.status === status);
 
 test("shop time zone conversion, including DST", () => {
   assert.equal(b.appointmentStart("2026-11-10", "10:00", "America/Chicago"), NOW); // CST
   assert.equal(b.appointmentStart("2026-07-01", "10:00", "America/Chicago"), Date.UTC(2026, 6, 1, 15, 0)); // CDT
 });
 
-test("bookings: at least 1 hour ahead, barber required (Q3)", () => {
-  const db = setup();
-  expectHttp(() => book(db, { date: "2026-11-10", time: "10:00" }), 400);
-  expectHttp(() => book(db, { date: "2026-11-09" }), 400);
-  expectHttp(() => book(db, { barber_id: null }), 400);
-  expectHttp(() => book(db, { barber_id: "" }), 400);
-  assert.ok(book(db, { date: "2026-11-10", time: "11:00" })); // exactly 1h ahead is allowed
+test("bookings: at least 1 hour ahead, barber required (Q3)", async () => {
+  const db = await setup();
+  await expectHttp(book(db, { date: "2026-11-10", time: "10:00" }), 400);
+  await expectHttp(book(db, { date: "2026-11-09" }), 400);
+  await expectHttp(book(db, { barber_id: null }), 400);
+  await expectHttp(book(db, { barber_id: "" }), 400);
+  assert.ok(await book(db, { date: "2026-11-10", time: "11:00" })); // exactly 1h ahead is allowed
 });
 
-test("manual approval leaves bookings pending; auto confirms them; SMS queued", () => {
-  const db = setup();
-  assert.equal(book(db).status, "pending");
-  assert.equal(msgs(db, "received").length, 1);
-  b.updateSetting(db, admin, "approval_mode", "auto");
-  assert.equal(book(db, { time: "15:00" }).status, "confirmed");
-  assert.equal(msgs(db, "confirmed")[0].to_phone, "+15551234567");
-  expectHttp(() => b.updateSetting(db, admin, "approval_mode", "sometimes"), 400);
+test("manual approval leaves bookings pending; auto confirms them; SMS queued", async () => {
+  const db = await setup();
+  assert.equal((await book(db)).status, "pending");
+  assert.equal((await msgs(db, "received")).length, 1);
+  await b.updateSetting(db, admin, "approval_mode", "auto");
+  assert.equal((await book(db, { time: "15:00" })).status, "confirmed");
+  assert.equal((await msgs(db, "confirmed"))[0].to_phone, "+15551234567");
+  await expectHttp(b.updateSetting(db, admin, "approval_mode", "sometimes"), 400);
 });
 
-test("customer can look up and cancel with code + phone, only 2h+ before", () => {
-  const db = setup();
-  const late = book(db, { date: "2026-11-10", time: "11:00" });
-  const early = book(db, { date: "2026-11-10", time: "13:00" });
-  assert.equal(b.lookupAppointment(db, late.ref, "555-123-4567", NOW).can_cancel, false);
-  expectHttp(() => b.lookupAppointment(db, late.ref, "555-000-0000", NOW), 404);
-  expectHttp(() => b.cancelByCustomer(db, late.ref, "5551234567", NOW), 400);
-  assert.equal(b.cancelByCustomer(db, early.ref.toLowerCase(), "5551234567", NOW).status, "cancelled");
-  expectHttp(() => b.cancelByCustomer(db, early.ref, "5551234567", NOW), 400);
+test("customer can look up and cancel with code + phone, only 2h+ before", async () => {
+  const db = await setup();
+  const late = await book(db, { date: "2026-11-10", time: "11:00" });
+  const early = await book(db, { date: "2026-11-10", time: "13:00" });
+  assert.equal((await b.lookupAppointment(db, late.ref, "555-123-4567", NOW)).can_cancel, false);
+  await expectHttp(b.lookupAppointment(db, late.ref, "555-000-0000", NOW), 404);
+  await expectHttp(b.cancelByCustomer(db, late.ref, "5551234567", NOW), 400);
+  assert.equal((await b.cancelByCustomer(db, early.ref.toLowerCase(), "5551234567", NOW)).status, "cancelled");
+  await expectHttp(b.cancelByCustomer(db, early.ref, "5551234567", NOW), 400);
 });
 
-test("Q6: warning 3h before, auto-approved 1h before if nobody approved", () => {
-  const db = setup();
-  b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
-  b.updateSetting(db, admin, "admin_phone", "555-999-0000");
-  const app = book(db, { date: "2026-11-10", time: "18:00" }); // 8h away
-  assert.equal(b.runDueJobs(db, NOW).warned, 0);
+test("Q6: warning 3h before, auto-approved 1h before if nobody approved", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
+  await b.updateSetting(db, admin, "admin_phone", "555-999-0000");
+  const app = await book(db, { date: "2026-11-10", time: "18:00" }); // 8h away
+  assert.equal((await b.runDueJobs(db, NOW)).warned, 0);
 
   const in2h59 = Date.UTC(2026, 10, 10, 21, 1); // 15:01 local, 2h59m before
-  assert.equal(b.runDueJobs(db, in2h59).warned, 1);
-  assert.equal(b.runDueJobs(db, in2h59).warned, 0); // only once
-  const warnings = msgs(db, "approval_warning");
+  assert.equal((await b.runDueJobs(db, in2h59)).warned, 1);
+  assert.equal((await b.runDueJobs(db, in2h59)).warned, 0); // only once
+  const warnings = await msgs(db, "approval_warning");
   assert.deepEqual(warnings.map((m: any) => m.to_role).sort(), ["admin", "barber"]);
 
-  const listed = b.listAppointments(db, marcus, in2h59)[0];
+  const listed = (await b.listAppointments(db, marcus, in2h59))[0];
   assert.equal(listed.needs_approval_soon, true);
 
   const in59 = Date.UTC(2026, 10, 10, 23, 1); // 59 min before
-  assert.equal(b.runDueJobs(db, in59).auto_approved, 1);
-  const after = b.lookupAppointment(db, app.ref, "5551234567", in59);
-  assert.equal(after.status, "confirmed");
-  assert.equal(b.listAppointments(db, admin, in59)[0].approved_by, "deadline");
+  assert.equal((await b.runDueJobs(db, in59)).auto_approved, 1);
+  const afterIt = await b.lookupAppointment(db, app.ref, "5551234567", in59);
+  assert.equal(afterIt.status, "confirmed");
+  assert.equal((await b.listAppointments(db, admin, in59))[0].approved_by, "deadline");
 });
 
-test("Q1: customer confirms attendance within 24h; reminder SMS sent once", () => {
-  const db = setup();
-  const app = book(db, { date: "2026-11-12", time: "10:00" }); // 48h away
-  b.updateAppointment(db, marcus, idOf(db, app.ref), { status: "confirmed" }, NOW);
-  expectHttp(() => b.confirmAttendance(db, app.ref, "5551234567", NOW), 400); // too early
-  assert.equal(b.lookupAppointment(db, app.ref, "5551234567", NOW).can_confirm_attendance, false);
+test("scheduled jobs act once even when two app instances run them together", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
+  await book(db, { date: "2026-11-10", time: "18:00" });
+  const in2h59 = Date.UTC(2026, 10, 10, 21, 1);
+  const [r1, r2] = await Promise.all([b.runDueJobs(db, in2h59), b.runDueJobs(db, in2h59)]);
+  assert.equal(r1.warned + r2.warned, 1);
+  assert.equal((await msgs(db, "approval_warning")).length, 1);
+
+  const sent: string[] = [];
+  const sender = async (to: string) => { sent.push(to); };
+  await Promise.all([b.deliverQueued(db, sender), b.deliverQueued(db, sender)]);
+  assert.equal(sent.length, (await msgs(db)).length); // each text sent exactly once
+});
+
+test("Q1: customer confirms attendance within 24h; reminder SMS sent once", async () => {
+  const db = await setup();
+  const app = await book(db, { date: "2026-11-12", time: "10:00" }); // 48h away
+  await b.updateAppointment(db, marcus, await idOf(db, app.ref), { status: "confirmed" }, NOW);
+  await expectHttp(b.confirmAttendance(db, app.ref, "5551234567", NOW), 400); // too early
+  assert.equal((await b.lookupAppointment(db, app.ref, "5551234567", NOW)).can_confirm_attendance, false);
 
   const dayBefore = NOW + 25 * H;
-  assert.equal(b.runDueJobs(db, dayBefore).reminded, 1);
-  assert.equal(b.runDueJobs(db, dayBefore).reminded, 0);
-  assert.match(msgs(db, "attendance_reminder")[0].body, /confirm you're still coming/);
-  const confirmed = b.confirmAttendance(db, app.ref, "555 123 4567", dayBefore);
+  assert.equal((await b.runDueJobs(db, dayBefore)).reminded, 1);
+  assert.equal((await b.runDueJobs(db, dayBefore)).reminded, 0);
+  assert.match((await msgs(db, "attendance_reminder"))[0].body, /confirm you're still coming/);
+  const confirmed = await b.confirmAttendance(db, app.ref, "555 123 4567", dayBefore);
   assert.equal(confirmed.customer_confirmed, true);
-  expectHttp(() => b.confirmAttendance(db, app.ref, "5551234567", dayBefore), 400);
+  await expectHttp(b.confirmAttendance(db, app.ref, "5551234567", dayBefore), 400);
 });
 
-test("barber sees only own bookings, approves, reschedules; can't edit customer details", () => {
-  const db = setup();
-  b.updateBarber(db, admin, 1, { password: "marcus1" });
-  const { token } = b.login(db, { role: "barber", barber_id: 1, password: "marcus1" }, NOW);
-  assert.deepEqual(b.verifyToken(db, `Bearer ${token}`, NOW), marcus);
+test("barber sees only own bookings, approves, reschedules; can't edit customer details", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { password: "marcus1" });
+  const { token } = await b.login(db, { role: "barber", barber_id: 1, password: "marcus1" }, NOW);
+  assert.deepEqual(await b.verifyToken(db, `Bearer ${token}`, NOW), marcus);
 
-  const mine = book(db, { barber_id: 1 });
-  const devons = book(db, { barber_id: 2 });
-  assert.equal(b.listAppointments(db, marcus, NOW).length, 1);
-  assert.equal(b.listAppointments(db, admin, NOW).length, 2);
+  const mine = await book(db, { barber_id: 1 });
+  const devons = await book(db, { barber_id: 2 });
+  assert.equal((await b.listAppointments(db, marcus, NOW)).length, 1);
+  assert.equal((await b.listAppointments(db, admin, NOW)).length, 2);
 
-  const id = idOf(db, mine.ref);
-  b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW);
-  assert.equal(msgs(db, "confirmed").length, 1);
-  b.updateAppointment(db, marcus, id, { date: "2026-11-12", time: "09:00" }, NOW);
-  const moved = b.lookupAppointment(db, mine.ref, "5551234567", NOW);
+  const id = await idOf(db, mine.ref);
+  await b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW);
+  assert.equal((await msgs(db, "confirmed")).length, 1);
+  await b.updateAppointment(db, marcus, id, { date: "2026-11-12", time: "09:00" }, NOW);
+  const moved = await b.lookupAppointment(db, mine.ref, "5551234567", NOW);
   assert.equal(moved.date, "2026-11-12");
   assert.equal(moved.status, "confirmed");
-  assert.match(msgs(db, "rescheduled")[0].body, /Thu, Nov 12, 9:00 AM/);
-  expectHttp(() => b.updateAppointment(db, marcus, id, { date: "2026-11-01" }, NOW), 400); // past
-  expectHttp(() => b.updateAppointment(db, marcus, id, { customer_name: "X" }, NOW), 403);
-  expectHttp(() => b.updateAppointment(db, marcus, idOf(db, devons.ref), { status: "cancelled" }, NOW), 404);
-  expectHttp(() => b.deleteAppointment(db, marcus, id), 403);
-  expectHttp(() => b.listAppointments(db, null, NOW), 401);
+  assert.match((await msgs(db, "rescheduled"))[0].body, /has been moved to Thu, Nov 12, 9:00 AM/);
+  await expectHttp(b.updateAppointment(db, marcus, id, { date: "2026-11-01" }, NOW), 400); // past
+  await expectHttp(b.updateAppointment(db, marcus, id, { customer_name: "X" }, NOW), 403);
+  await expectHttp(b.updateAppointment(db, marcus, await idOf(db, devons.ref), { status: "cancelled" }, NOW), 404);
+  await expectHttp(b.deleteAppointment(db, marcus, id), 403);
+  await expectHttp(b.listAppointments(db, null, NOW), 401);
 });
 
-test("Q5: barber moves a booking to another barber; new barber must confirm; customer texted", () => {
-  const db = setup();
-  b.updateBarber(db, admin, 2, { phone: "555-777-0002" });
-  const app = book(db, { barber_id: 1 });
-  const id = idOf(db, app.ref);
-  b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW);
+test("TT-039: a confirmed booking moved to another barber stays confirmed; both are texted", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 2, { phone: "555-777-0002" });
+  const app = await book(db, { barber_id: 1 });
+  const id = await idOf(db, app.ref);
+  await b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW);
 
-  b.updateAppointment(db, marcus, id, { barber_id: 2 }, NOW);
-  assert.equal(b.listAppointments(db, marcus, NOW).length, 0);
-  const forDevon = b.listAppointments(db, devon, NOW)[0];
-  assert.equal(forDevon.status, "pending");
-  assert.match(msgs(db, "reassigned")[0].body, /now with Devon/);
-  assert.equal(msgs(db, "new_request").find((m: any) => m.to_phone === "+15557770002") !== undefined, true);
-  expectHttp(() => b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW), 404); // not Marcus's anymore
-  expectHttp(() => b.updateAppointment(db, devon, id, { barber_id: null }, NOW), 400); // barber required
-
-  b.updateAppointment(db, devon, id, { status: "confirmed" }, NOW);
-  assert.equal(b.lookupAppointment(db, app.ref, "5551234567", NOW).barber_name, "Devon");
+  await b.updateAppointment(db, marcus, id, { barber_id: 2 }, NOW);
+  assert.equal((await b.listAppointments(db, marcus, NOW)).length, 0);
+  const forDevon = (await b.listAppointments(db, devon, NOW))[0];
+  assert.equal(forDevon.status, "confirmed");
+  assert.match((await msgs(db, "reassigned"))[0].body, /Wed, Nov 11, 2:00 PM has been moved to Devon\./);
+  assert.doesNotMatch((await msgs(db, "reassigned"))[0].body, /once it's confirmed/);
+  const toDevon = (await msgs(db, "new_customer")).find((m: any) => m.to_phone === "+15557770002");
+  assert.match(toDevon.body, /New customer on your schedule: Sam/);
+  await expectHttp(b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW), 404); // not Marcus's anymore
+  await expectHttp(b.updateAppointment(db, devon, id, { barber_id: null }, NOW), 400); // barber required
+  assert.equal((await b.lookupAppointment(db, app.ref, "5551234567", NOW)).barber_name, "Devon");
 });
 
-test("removing a barber moves (pending for new barber) or cancels upcoming bookings", () => {
-  const db = setup();
-  const a1 = book(db, { barber_id: 3, time: "14:00" });
-  const a2 = book(db, { barber_id: 1, time: "15:00" });
-  expectHttp(() => b.deleteBarber(db, admin, 3, {}, NOW), 400); // must choose
-  expectHttp(() => b.deleteBarber(db, admin, 3, { action: "unassign" }, NOW), 400);
-  expectHttp(() => b.deleteBarber(db, admin, 3, { action: "reassign", reassign_to: 3 }, NOW), 400);
-  assert.deepEqual(b.deleteBarber(db, admin, 3, { action: "reassign", reassign_to: 2 }, NOW), { upcoming_affected: 1 });
-  assert.equal(b.lookupAppointment(db, a1.ref, "5551234567", NOW).barber_name, "Devon");
+test("Q5: a booking still awaiting approval needs the new barber's approval after a move", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 2, { phone: "555-777-0002" });
+  const app = await book(db, { barber_id: 1 });
+  const id = await idOf(db, app.ref);
+  await b.updateAppointment(db, marcus, id, { barber_id: 2 }, NOW);
+  assert.equal((await b.listAppointments(db, devon, NOW))[0].status, "pending");
+  assert.match((await msgs(db, "reassigned"))[0].body, /moved to Devon\. We'll text you once it's confirmed\./);
+  assert.ok((await msgs(db, "new_request")).some((m: any) => m.to_phone === "+15557770002"));
+  await b.updateAppointment(db, devon, id, { status: "confirmed" }, NOW);
+  assert.equal((await b.lookupAppointment(db, app.ref, "5551234567", NOW)).status, "confirmed");
+});
 
-  b.deleteBarber(db, admin, 1, { action: "cancel" }, NOW);
-  assert.equal(b.lookupAppointment(db, a2.ref, "5551234567", NOW).status, "cancelled");
-  assert.equal(b.listBarbers(db, null).length, 1);
-  assert.equal(b.deleteBarber(db, admin, 2, { action: "cancel" }, NOW).upcoming_affected, 1);
+test("removing a barber moves or cancels upcoming bookings", async () => {
+  const db = await setup();
+  const a1 = await book(db, { barber_id: 3, time: "14:00" });
+  const a2 = await book(db, { barber_id: 1, time: "15:00" });
+  await expectHttp(b.deleteBarber(db, admin, 3, {}, NOW), 400); // must choose
+  await expectHttp(b.deleteBarber(db, admin, 3, { action: "unassign" }, NOW), 400);
+  await expectHttp(b.deleteBarber(db, admin, 3, { action: "reassign", reassign_to: 3 }, NOW), 400);
+  assert.deepEqual(await b.deleteBarber(db, admin, 3, { action: "reassign", reassign_to: 2 }, NOW), { upcoming_affected: 1 });
+  assert.equal((await b.lookupAppointment(db, a1.ref, "5551234567", NOW)).barber_name, "Devon");
+
+  await b.deleteBarber(db, admin, 1, { action: "cancel" }, NOW);
+  assert.equal((await b.lookupAppointment(db, a2.ref, "5551234567", NOW)).status, "cancelled");
+  assert.equal((await b.listBarbers(db, null)).length, 1);
+  assert.equal((await b.deleteBarber(db, admin, 2, { action: "cancel" }, NOW)).upcoming_affected, 1);
 });
 
 test("SMS delivery: logged as not_sent without Twilio; sent/failed with a sender", async () => {
-  const db = setup();
-  book(db);
+  const db = await setup();
+  await book(db);
   await b.deliverQueued(db, null);
-  assert.equal(msgs(db)[0].status, "not_sent");
-  book(db, { time: "15:00" });
+  assert.equal((await msgs(db))[0].status, "not_sent");
+  await book(db, { time: "15:00" });
   const sent: string[] = [];
   await b.deliverQueued(db, async (to) => { sent.push(to); });
   assert.deepEqual(sent, ["+15551234567"]);
-  book(db, { time: "16:00" });
+  await book(db, { time: "16:00" });
   await b.deliverQueued(db, async () => { throw new Error("boom"); });
-  assert.equal(msgs(db)[0].status, "failed");
+  assert.equal((await msgs(db))[0].status, "failed");
   assert.equal(b.toE164("+44 20 7946 0958"), "+442079460958");
-  expectHttp(() => b.listMessages(db, marcus), 403);
+  await expectHttp(b.listMessages(db, marcus), 403);
 });
 
-test("tokens, sessions of removed barbers, private settings", () => {
-  const db = setup();
-  expectHttp(() => b.login(db, { role: "admin", password: "wrong" }), 401);
-  const { token } = b.login(db, { role: "admin", password: "admin" }, NOW);
-  assert.equal(b.verifyToken(db, `Bearer ${token}`, NOW)?.role, "admin");
-  assert.equal(b.verifyToken(db, `Bearer ${token}x`, NOW), null);
-  assert.equal(b.verifyToken(db, `Bearer garbage.sig`, NOW), null);
-  assert.equal(b.verifyToken(db, `Bearer ${token}`, NOW + 13 * H), null);
+test("tokens, sessions of removed barbers, private settings", async () => {
+  const db = await setup();
+  await expectHttp(b.login(db, { role: "admin", password: "wrong" }), 401);
+  const { token } = await b.login(db, { role: "admin", password: "admin" }, NOW);
+  assert.equal((await b.verifyToken(db, `Bearer ${token}`, NOW))?.role, "admin");
+  assert.equal(await b.verifyToken(db, `Bearer ${token}x`, NOW), null);
+  assert.equal(await b.verifyToken(db, `Bearer garbage.sig`, NOW), null);
+  assert.equal(await b.verifyToken(db, `Bearer ${token}`, NOW + 13 * H), null);
 
-  b.updateBarber(db, admin, 2, { password: "devon" });
-  const devonToken = b.login(db, { role: "barber", barber_id: 2, password: "devon" }, NOW).token;
-  b.deleteBarber(db, admin, 2, {}, NOW);
-  assert.equal(b.verifyToken(db, `Bearer ${devonToken}`, NOW), null);
+  await b.updateBarber(db, admin, 2, { password: "devon" });
+  const devonToken = (await b.login(db, { role: "barber", barber_id: 2, password: "devon" }, NOW)).token;
+  await b.deleteBarber(db, admin, 2, {}, NOW);
+  assert.equal(await b.verifyToken(db, `Bearer ${devonToken}`, NOW), null);
 
-  b.updateSetting(db, admin, "admin_phone", "555-999-0000");
-  const pub = b.getPublicSettings(db);
-  assert.equal("session_secret" in pub || "admin_phone" in pub, false);
-  assert.equal(b.getAdminSettings(db, admin).admin_phone, "555-999-0000");
-  expectHttp(() => b.updateSetting(db, admin, "session_secret", "x"), 400);
+  await b.updateSetting(db, admin, "admin_phone", "555-999-0000");
+  await b.updateSetting(db, admin, "admin_email", " Owner@Example.com ");
+  const pub = await b.getPublicSettings(db);
+  assert.equal("session_secret" in pub || "admin_phone" in pub || "admin_email" in pub, false);
+  const priv = await b.getAdminSettings(db, admin);
+  assert.equal(priv.admin_phone, "555-999-0000");
+  assert.equal(priv.admin_email, "owner@example.com");
+  await expectHttp(b.updateSetting(db, admin, "admin_email", "not-an-email"), 400);
+  await expectHttp(b.updateSetting(db, admin, "session_secret", "x"), 400);
+  await expectHttp(b.updateSetting(db, admin, "admin_password_hash", "x"), 400);
 });
 
-test("input validation and existing databases get new columns", () => {
-  const db = setup();
-  expectHttp(() => book(db, { customer_name: "  " }), 400);
-  expectHttp(() => book(db, { customer_phone: "12" }), 400);
-  expectHttp(() => book(db, { time: "14:30" }), 400);
-  expectHttp(() => book(db, { barber_id: 99 }), 400);
+test("password reset by email: admin and barbers, one-time links, old sessions signed out", async () => {
+  const db = await setup();
+  process.env.PUBLIC_URL = "https://trimtime.example";
+  const sent: { to: string; text: string }[] = [];
+  const mailer = async (to: string, _subject: string, text: string) => { sent.push({ to, text }); };
+  const linkToken = () => /\?reset=([\w-]+)/.exec(sent.at(-1)!.text)![1];
 
-  const old = new DatabaseSync(":memory:") as any;
-  old.exec(`CREATE TABLE appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_name TEXT NOT NULL,
+  await b.updateSetting(db, admin, "admin_email", "owner@example.com");
+  await b.updateBarber(db, admin, 1, { email: "Marcus@Example.com", password: "marcus1" });
+  assert.equal((await b.listBarbers(db, admin)).find((x: any) => x.id === 1).email, "marcus@example.com");
+  assert.equal("email" in (await b.listBarbers(db, null))[0], false); // not public
+
+  // Unknown email: same answer, nothing sent.
+  const unknown = await b.requestPasswordReset(db, { email: "nobody@example.com" }, mailer, NOW);
+  assert.equal(unknown.success, true);
+  assert.equal(sent.length, 0);
+  await expectHttp(b.requestPasswordReset(db, { email: "" }, mailer, NOW), 400);
+
+  // Admin: sign in with the default password, reset it, old session stops working.
+  const oldAdmin = (await b.login(db, { role: "admin", password: "admin" }, NOW)).token;
+  await b.requestPasswordReset(db, { email: "OWNER@example.com" }, mailer, NOW);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, "owner@example.com");
+  assert.match(sent[0].text, /https:\/\/trimtime\.example\/\?reset=/);
+  const adminToken = linkToken();
+  await expectHttp(b.resetPassword(db, { token: adminToken, password: "short" }, NOW), 400);
+  assert.deepEqual(await b.resetPassword(db, { token: adminToken, password: "new-admin-pass" }, NOW),
+    { success: true, role: "admin", barber_id: null });
+  await expectHttp(b.resetPassword(db, { token: adminToken, password: "another-pass" }, NOW), 400); // used once
+  assert.equal(await b.verifyToken(db, `Bearer ${oldAdmin}`, NOW), null);
+  await expectHttp(b.login(db, { role: "admin", password: "admin" }, NOW), 401);
+  const newAdmin = (await b.login(db, { role: "admin", password: "new-admin-pass" }, NOW)).token;
+  assert.equal((await b.verifyToken(db, `Bearer ${newAdmin}`, NOW))?.role, "admin");
+
+  // Barber: link expires after an hour.
+  await b.requestPasswordReset(db, { email: "marcus@example.com" }, mailer, NOW);
+  assert.match(sent.at(-1)!.text, /Marcus's barber account/);
+  await expectHttp(b.resetPassword(db, { token: linkToken(), password: "marcus-new-1" }, NOW + 61 * 60_000), 400);
+  await b.requestPasswordReset(db, { email: "marcus@example.com" }, mailer, NOW);
+  const t = linkToken();
+  await b.resetPassword(db, { token: t, password: "marcus-new-1" }, NOW);
+  await expectHttp(b.login(db, { role: "barber", barber_id: 1, password: "marcus1" }, NOW), 401);
+  assert.ok(await b.login(db, { role: "barber", barber_id: 1, password: "marcus-new-1" }, NOW));
+  await expectHttp(b.resetPassword(db, { token: "made-up", password: "whatever-123" }, NOW), 400);
+
+  // At most 3 links per account per hour.
+  const before = sent.length;
+  for (let i = 0; i < 5; i++) await b.requestPasswordReset(db, { email: "marcus@example.com" }, mailer, NOW + 1000);
+  assert.equal(sent.length - before, 1); // 2 already sent this hour
+  await b.requestPasswordReset(db, { email: "marcus@example.com" }, mailer, NOW + 2 * H);
+  assert.equal(sent.length - before, 2);
+
+  // Without an email service, nothing is sent and the request still succeeds.
+  assert.equal((await b.requestPasswordReset(db, { email: "owner@example.com" }, null, NOW + 3 * H)).success, true);
+});
+
+test("input validation and existing databases get new columns", async () => {
+  const db = await setup();
+  await expectHttp(book(db, { customer_name: "  " }), 400);
+  await expectHttp(book(db, { customer_phone: "12" }), 400);
+  await expectHttp(book(db, { time: "14:30" }), 400);
+  await expectHttp(book(db, { barber_id: 99 }), 400);
+  await expectHttp(b.createBarber(db, admin, { name: "Kim", specialty: "Cuts", email: "nope" }), 400);
+
+  const old = await emptyDb();
+  const id = old.dialect === "postgres" ? "SERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
+  await old.exec(`CREATE TABLE appointments (id ${id}, customer_name TEXT NOT NULL,
     customer_phone TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, status TEXT DEFAULT 'pending',
-    barber_id INTEGER, created_at DATETIME DEFAULT CURRENT_TIMESTAMP);
-    INSERT INTO appointments (customer_name, customer_phone, date, time) VALUES ('Old', '5551112222', '2026-12-01', '10:00');`);
-  b.initDb(old);
-  assert.match(b.listAppointments(old, admin, NOW)[0].ref, /^[A-Z2-9]{6}$/);
+    barber_id INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`);
+  await old.run("INSERT INTO appointments (customer_name, customer_phone, date, time) VALUES ('Old', '5551112222', '2026-12-01', '10:00')");
+  await b.initDb(old);
+  await b.initDb(old); // safe to run again on every start
+  assert.match((await b.listAppointments(old, admin, NOW))[0].ref, /^[A-Z2-9]{6}$/);
+  assert.equal((await b.listBarbers(old, null)).length, 3); // starter barbers added once
 });
 
-test("availability: weekly hours, days off, time off, booking horizon, no double-booking", () => {
-  const db = setup();
+test("availability: weekly hours, days off, time off, booking horizon, no double-booking", async () => {
+  const db = await setup();
   // Default: Tue–Sat 9–7. 2026-11-15 is a Sunday.
-  const sun = b.getAvailability(db, 1, "2026-11-15", NOW);
+  const sun = await b.getAvailability(db, 1, "2026-11-15", NOW);
   assert.equal(sun.slots.length, 0);
-  assert.match(sun.message, /doesn't work that day/);
-  expectHttp(() => book(db, { date: "2026-11-15" }), 400);
+  assert.match(sun.message!, /doesn't work that day/);
+  await expectHttp(book(db, { date: "2026-11-15" }), 400);
 
-  const wed = b.getAvailability(db, 1, "2026-11-11", NOW);
+  const wed = await b.getAvailability(db, 1, "2026-11-11", NOW);
   assert.deepEqual(wed.slots.map((x: any) => x.time), ["09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00"]);
-  book(db, { time: "14:00" });
-  assert.equal(b.getAvailability(db, 1, "2026-11-11", NOW).slots.some((x: any) => x.time === "14:00"), false);
-  expectHttp(() => book(db, { time: "14:00", customer_phone: "5559998888" }), 409);
-  assert.ok(book(db, { time: "14:00", barber_id: 2 })); // other barber is free
+  await book(db, { time: "14:00" });
+  assert.equal((await b.getAvailability(db, 1, "2026-11-11", NOW)).slots.some((x: any) => x.time === "14:00"), false);
+  await expectHttp(book(db, { time: "14:00", customer_phone: "5559998888" }), 409);
+  assert.ok(await book(db, { time: "14:00", barber_id: 2 })); // other barber is free
 
   // Today: slots under 1h lead are hidden (now = 10:00).
-  assert.equal(b.getAvailability(db, 1, "2026-11-10", NOW).slots[0].time, "11:00");
+  assert.equal((await b.getAvailability(db, 1, "2026-11-10", NOW)).slots[0].time, "11:00");
 
   // Barber changes own hours and horizon; can't change someone else's.
-  b.updateBarberAvailability(db, marcus, 1, { schedule: { ...b.DEFAULT_SCHEDULE, "0": { start: "10:00", end: "14:00" } }, max_days_ahead: 7 });
-  assert.equal(b.getAvailability(db, 1, "2026-11-15", NOW).slots.length, 4);
-  expectHttp(() => b.updateBarberAvailability(db, marcus, 2, { max_days_ahead: 7 }), 403);
-  expectHttp(() => b.updateBarberAvailability(db, marcus, 1, { max_days_ahead: 0 }), 400);
-  expectHttp(() => b.updateBarberAvailability(db, marcus, 1, { schedule: { "2": { start: "15:00", end: "10:00" } } }), 400);
-  assert.match(b.getAvailability(db, 1, "2026-11-18", NOW).message, /up to 7 days ahead/);
-  expectHttp(() => book(db, { date: "2026-11-18" }), 400);
+  await b.updateBarberAvailability(db, marcus, 1, { schedule: { ...b.DEFAULT_SCHEDULE, "0": { start: "10:00", end: "14:00" } }, max_days_ahead: 7 });
+  assert.equal((await b.getAvailability(db, 1, "2026-11-15", NOW)).slots.length, 4);
+  await expectHttp(b.updateBarberAvailability(db, marcus, 2, { max_days_ahead: 7 }), 403);
+  await expectHttp(b.updateBarberAvailability(db, marcus, 1, { max_days_ahead: 0 }), 400);
+  await expectHttp(b.updateBarberAvailability(db, marcus, 1, { schedule: { "2": { start: "15:00", end: "10:00" } } }), 400);
+  assert.match((await b.getAvailability(db, 1, "2026-11-18", NOW)).message!, /up to 7 days ahead/);
+  await expectHttp(book(db, { date: "2026-11-18" }), 400);
 
   // Time off blocks the day and reports clashing bookings.
-  const r = b.addTimeOff(db, marcus, 1, { start_date: "2026-11-11", end_date: "2026-11-12", note: "Vacation" });
+  const r = await b.addTimeOff(db, marcus, 1, { start_date: "2026-11-11", end_date: "2026-11-12", note: "Vacation" });
   assert.equal(r.clashing_bookings, 1);
-  assert.match(b.getAvailability(db, 1, "2026-11-11", NOW).message, /off that day/);
-  b.removeTimeOff(db, admin, 1, r.time_off[0].id);
-  assert.ok(b.getAvailability(db, 1, "2026-11-11", NOW).slots.length > 0);
-  assert.equal(b.listBarbers(db, null).find((x: any) => x.id === 1).max_days_ahead, 7);
+  assert.match((await b.getAvailability(db, 1, "2026-11-11", NOW)).message!, /off that day/);
+  await b.removeTimeOff(db, admin, 1, r.time_off[0].id);
+  assert.ok((await b.getAvailability(db, 1, "2026-11-11", NOW)).slots.length > 0);
+  assert.equal((await b.listBarbers(db, null)).find((x: any) => x.id === 1).max_days_ahead, 7);
 });
 
-test("premium requests: opt-in, outside hours, fee acknowledged, never auto-approved", () => {
-  const db = setup();
-  assert.equal(b.getAvailability(db, 1, "2026-11-11", NOW).slots.some((x: any) => x.kind === "premium"), false);
-  expectHttp(() => book(db, { time: "19:00" }), 400); // not opted in
+test("TT-004: two customers booking the same slot at the same moment — only one gets it", async () => {
+  const db = await setup();
+  const results = await Promise.allSettled([
+    book(db, { customer_phone: "5550000001" }),
+    book(db, { customer_phone: "5550000002" }),
+    book(db, { customer_phone: "5550000003" }),
+  ]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  for (const r of results) {
+    if (r.status === "rejected") assert.equal((r.reason as b.HttpError).status, 409);
+  }
+  // A cancelled booking frees the slot again.
+  const winner = (results.find(r => r.status === "fulfilled") as PromiseFulfilledResult<any>).value;
+  await b.updateAppointment(db, admin, await idOf(db, winner.ref), { status: "cancelled" }, NOW);
+  assert.ok(await book(db, { customer_phone: "5550000004" }));
+});
 
-  b.updateBarberAvailability(db, marcus, 1, { accepts_premium: true });
-  b.updateSetting(db, admin, "premium_fee", "30");
-  expectHttp(() => b.updateSetting(db, admin, "premium_fee", "lots"), 400);
-  const slots = b.getAvailability(db, 1, "2026-11-11", NOW).slots;
+test("TT-036/TT-038: booking calendar lists only days with open times, up to the booking window", async () => {
+  const db = await setup();
+  const days = await b.getAvailableDays(db, 1, NOW);
+  assert.equal(days.today, "2026-11-10");
+  assert.equal(days.max_date, "2026-12-10");
+  assert.equal(days.open_dates[0], "2026-11-10");
+  assert.equal(days.open_dates.includes("2026-11-15"), false); // Sunday off
+  assert.equal(days.open_dates.includes("2026-11-16"), false); // Monday off
+  assert.equal(days.open_dates.at(-1), "2026-12-10");
+
+  await b.addTimeOff(db, admin, 1, { start_date: "2026-11-11", end_date: "2026-11-11" });
+  await b.updateBarberAvailability(db, admin, 1, { max_days_ahead: 7 });
+  // Fill Thursday completely.
+  for (const time of ["09:00","10:00","11:00","12:00","13:00","14:00","15:00","16:00","17:00","18:00"]) {
+    await book(db, { date: "2026-11-12", time, customer_phone: `555000${time.slice(0, 2)}00` });
+  }
+  const after7 = await b.getAvailableDays(db, 1, NOW);
+  assert.equal(after7.max_date, "2026-11-17");
+  assert.deepEqual(after7.open_dates, ["2026-11-10", "2026-11-13", "2026-11-14", "2026-11-17"]);
+  await expectHttp(b.getAvailableDays(db, 99, NOW), 404);
+});
+
+test("premium requests: opt-in, outside hours, fee acknowledged, never auto-approved", async () => {
+  const db = await setup();
+  assert.equal((await b.getAvailability(db, 1, "2026-11-11", NOW)).slots.some((x: any) => x.kind === "premium"), false);
+  await expectHttp(book(db, { time: "19:00" }), 400); // not opted in
+
+  await b.updateBarberAvailability(db, marcus, 1, { accepts_premium: true });
+  await b.updateSetting(db, admin, "premium_fee", "30");
+  await expectHttp(b.updateSetting(db, admin, "premium_fee", "lots"), 400);
+  const slots = (await b.getAvailability(db, 1, "2026-11-11", NOW)).slots;
   assert.deepEqual(slots.filter((x: any) => x.kind === "premium").map((x: any) => x.time), ["07:00", "08:00", "19:00", "20:00"]);
-  assert.equal(b.getAvailability(db, 1, "2026-11-15", NOW).slots.length, 0); // not on days off
+  assert.equal((await b.getAvailability(db, 1, "2026-11-16", NOW)).slots.length, 0); // Mondays stay closed
 
-  expectHttp(() => book(db, { time: "19:00" }), 400); // fee not acknowledged
-  b.updateSetting(db, admin, "approval_mode", "auto");
-  const p = book(db, { time: "19:00", premium_ack: true });
+  await expectHttp(book(db, { time: "19:00" }), 400); // fee not acknowledged
+  await b.updateSetting(db, admin, "approval_mode", "auto");
+  const p = await book(db, { time: "19:00", premium_ack: true });
   assert.equal(p.status, "pending"); // even in auto mode
   assert.equal(p.premium, true);
   assert.equal(p.premium_fee, "30");
-  assert.match(msgs(db, "received")[0].body, /premium request.*\+\$30/i);
+  assert.match((await msgs(db, "received"))[0].body, /premium request.*\+\$30/i);
 
   // At the deadline a premium request stays pending and the customer is nudged once.
-  b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
+  await b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
   const in59 = Date.UTC(2026, 10, 12, 0, 1); // Wed 18:01 local, 59 min before 19:00
-  const r = b.runDueJobs(db, in59);
+  const r = await b.runDueJobs(db, in59);
   assert.equal(r.auto_approved, 0);
   assert.equal(r.nudged, 1);
-  assert.equal(b.runDueJobs(db, in59).nudged, 0);
-  assert.equal(b.lookupAppointment(db, p.ref, "5551234567", in59).status, "pending");
-  assert.match(msgs(db, "text_your_barber")[0].body, /text Marcus directly at 555-777-0001/);
+  assert.equal((await b.runDueJobs(db, in59)).nudged, 0);
+  assert.equal((await b.lookupAppointment(db, p.ref, "5551234567", in59)).status, "pending");
+  assert.match((await msgs(db, "text_your_barber"))[0].body, /text Marcus directly at 555-777-0001/);
 });
 
-test("text-your-barber: normal booking auto-approved at the deadline nudges customer; barber contact in texts", () => {
-  const db = setup();
-  b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
-  const app = book(db, { date: "2026-11-10", time: "18:00" });
-  assert.match(msgs(db, "received")[0].body, /Your barber: Marcus, 555-777-0001/);
+test("TT-037: barbers who accept premium can be requested on Sundays, all day as premium", async () => {
+  const db = await setup();
+  assert.equal((await b.getAvailability(db, 1, "2026-11-15", NOW)).slots.length, 0);
+  await b.updateBarberAvailability(db, admin, 1, { accepts_premium: true });
+  const sun = (await b.getAvailability(db, 1, "2026-11-15", NOW)).slots;
+  assert.equal(sun.length, 14); // 7 AM to 8 PM starts
+  assert.ok(sun.every((x: any) => x.kind === "premium"));
+  await expectHttp(book(db, { date: "2026-11-15", time: "10:00" }), 400); // fee must be accepted
+  const p = await book(db, { date: "2026-11-15", time: "10:00", premium_ack: true });
+  assert.equal(p.premium, true);
+  assert.ok((await b.getAvailableDays(db, 1, NOW)).open_dates.includes("2026-11-15"));
+  // Time off still wins.
+  await b.addTimeOff(db, admin, 1, { start_date: "2026-11-22", end_date: "2026-11-22" });
+  assert.equal((await b.getAvailability(db, 1, "2026-11-22", NOW)).slots.length, 0);
+});
+
+test("text-your-barber: normal booking auto-approved at the deadline nudges customer; barber contact in texts", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
+  const app = await book(db, { date: "2026-11-10", time: "18:00" });
+  assert.match((await msgs(db, "received"))[0].body, /Your barber: Marcus, 555-777-0001/);
   const in59 = Date.UTC(2026, 10, 10, 23, 1);
-  const r = b.runDueJobs(db, in59);
+  const r = await b.runDueJobs(db, in59);
   assert.deepEqual([r.auto_approved, r.nudged], [1, 1]);
-  assert.equal(b.lookupAppointment(db, app.ref, "5551234567", in59).status, "confirmed");
-  assert.match(msgs(db, "text_your_barber")[0].body, /hasn't confirmed personally — please text Marcus directly at 555-777-0001/);
+  assert.equal((await b.lookupAppointment(db, app.ref, "5551234567", in59)).status, "confirmed");
+  assert.match((await msgs(db, "text_your_barber"))[0].body, /hasn't confirmed personally — please text Marcus directly at 555-777-0001/);
 
   // Barber confirmed in time → no nudge.
-  const app2 = book(db, { date: "2026-11-10", time: "17:00" });
-  b.updateAppointment(db, marcus, idOf(db, app2.ref), { status: "confirmed" }, NOW);
-  assert.equal(b.runDueJobs(db, Date.UTC(2026, 10, 10, 22, 1)).nudged, 0);
-  assert.match(msgs(db, "confirmed")[0].body, /Your barber: Marcus/);
+  const app2 = await book(db, { date: "2026-11-10", time: "17:00" });
+  await b.updateAppointment(db, marcus, await idOf(db, app2.ref), { status: "confirmed" }, NOW);
+  assert.equal((await b.runDueJobs(db, Date.UTC(2026, 10, 10, 22, 1))).nudged, 0);
+  assert.match((await msgs(db, "confirmed"))[0].body, /Your barber: Marcus/);
 });
 
-test("staff moves respect double-booking", () => {
-  const db = setup();
-  book(db, { time: "14:00", barber_id: 2 });
-  const mine = book(db, { time: "14:00", barber_id: 1 });
-  expectHttp(() => b.updateAppointment(db, marcus, idOf(db, mine.ref), { barber_id: 2 }, NOW), 409);
-  expectHttp(() => b.updateAppointment(db, admin, idOf(db, mine.ref), { time: "14:00", barber_id: 2 }, NOW), 409);
+test("staff moves respect double-booking", async () => {
+  const db = await setup();
+  await book(db, { time: "14:00", barber_id: 2 });
+  const mine = await book(db, { time: "14:00", barber_id: 1 });
+  await expectHttp(b.updateAppointment(db, marcus, await idOf(db, mine.ref), { barber_id: 2 }, NOW), 409);
+  await expectHttp(b.updateAppointment(db, admin, await idOf(db, mine.ref), { time: "14:00", barber_id: 2 }, NOW), 409);
 });

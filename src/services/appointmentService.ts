@@ -1,5 +1,5 @@
 import {
-  Appointment, Barber, BarberAvailability, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment,
+  Appointment, AvailableDays, Barber, BarberAvailability, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment,
   SessionUser, SmsMessage,
 } from '../types';
 
@@ -42,6 +42,9 @@ export const appointmentService = {
     return result.user;
   },
   me: () => api<SessionUser>('GET', '/api/auth/me'),
+  forgotPassword: (email: string) => api<{ success: boolean; message: string }>('POST', '/api/auth/forgot', { email }),
+  resetPassword: (token: string, password: string) =>
+    api<{ success: boolean; role: 'admin' | 'barber'; barber_id: number | null }>('POST', '/api/auth/reset', { token, password }),
   logout: () => setToken(null),
 
   // Customer
@@ -52,6 +55,7 @@ export const appointmentService = {
 
   getAvailability: (barberId: number, date: string) =>
     api<DaySlots>('GET', `/api/availability?barber_id=${barberId}&date=${encodeURIComponent(date)}`),
+  getAvailableDays: (barberId: number) => api<AvailableDays>('GET', `/api/availability/days?barber_id=${barberId}`),
 
   // Barber availability (barber: own; admin: anyone)
   getBarberAvailability: (id: number) => api<BarberAvailability>('GET', `/api/barbers/${id}/availability`),
@@ -74,9 +78,9 @@ export const appointmentService = {
 
   // Barbers
   getBarbers: () => api<Barber[]>('GET', '/api/barbers'),
-  createBarber: (barber: { name: string; specialty: string; password?: string; phone?: string }) =>
+  createBarber: (barber: { name: string; specialty: string; password?: string; phone?: string; email?: string }) =>
     api<{ id: number }>('POST', '/api/barbers', barber),
-  updateBarber: (id: number, updates: { name?: string; specialty?: string; password?: string; phone?: string }) =>
+  updateBarber: (id: number, updates: { name?: string; specialty?: string; password?: string; phone?: string; email?: string }) =>
     api<void>('PATCH', `/api/barbers/${id}`, updates),
   deleteBarber: (id: number, action: BarberRemovalAction, reassign_to?: number) =>
     api<{ upcoming_affected: number }>('DELETE', `/api/barbers/${id}`, { action, reassign_to }),
