@@ -1,0 +1,143 @@
+# TrimTime launch setup
+
+These are the steps that need your Google Cloud, Twilio and email accounts. The code is ready for each one. Until a step is done, the app keeps working the way it does today.
+
+Commands assume Google Cloud project `project-2612a473-2c2c-4c6b-860`, service `trim-time-barber`, region `us-central1`. Run them in Cloud Shell (console.cloud.google.com, the `>_` button at the top), which is already signed in.
+
+```bash
+PROJECT=project-2612a473-2c2c-4c6b-860
+REGION=us-central1
+SERVICE=trim-time-barber
+gcloud config set project $PROJECT
+# The account the app runs as (used to grant it access below)
+SA=$(gcloud run services describe $SERVICE --region=$REGION --format='value(spec.template.spec.serviceAccountName)')
+SA=${SA:-$(gcloud projects describe $PROJECT --format='value(projectNumber)')-compute@developer.gserviceaccount.com}
+URL=$(gcloud run services describe $SERVICE --region=$REGION --format='value(status.url)')
+```
+
+If you come back in a new Cloud Shell session, paste this block again first.
+
+Settings you add to the Cloud Run service stay in place across deploys, so each step below is done once.
+
+## Order
+
+1. Database (step 1). Do this before merging the release, so the first deploy already saves bookings.
+2. Merge the release pull request. It deploys on its own, as before.
+3. Scheduled job (step 2), email (step 3) and texts (step 4), in any order. Start the Twilio registration early, because the carriers can take weeks.
+4. Before going public (step 5).
+
+Bookings made on the current version are stored inside the container and are lost on the next deploy, as happens today. There is nothing to copy over.
+
+## 1. Database: Cloud SQL for PostgreSQL (TT-001)
+
+Cost: about $8 a month for the smallest machine (db-f1-micro, $0.0105 an hour in us-central1 on Google's pricing page) plus about $0.17 per GB a month of storage, so roughly $10 a month with 10 GB. The smallest machines have no uptime guarantee from Google, which is fine for a single shop.
+
+```bash
+# Turn on the APIs (once)
+gcloud services enable sqladmin.googleapis.com secretmanager.googleapis.com
+
+# Create the database server (takes a few minutes). Daily backups at 2 AM Chicago time.
+gcloud sql instances create trimtime-db \
+  --database-version=POSTGRES_16 --edition=ENTERPRISE --tier=db-f1-micro \
+  --region=$REGION --storage-type=SSD --storage-size=10GB \
+  --backup-start-time=08:00
+
+gcloud sql databases create trimtime --instance=trimtime-db
+
+# Make a strong password and create the app's database user
+DB_PASS=$(openssl rand -base64 24 | tr -d '/+=')
+gcloud sql users create trimtime --instance=trimtime-db --password="$DB_PASS"
+
+# Store the connection address as a secret
+CONN=$PROJECT:$REGION:trimtime-db
+printf 'postgres://trimtime:%s@/trimtime?host=/cloudsql/%s' "$DB_PASS" "$CONN" | \
+  gcloud secrets create trimtime-database-url --data-file=-
+
+# Let the Cloud Run service read the secret and reach the database
+gcloud projects add-iam-policy-binding $PROJECT --member="serviceAccount:$SA" --role=roles/cloudsql.client
+gcloud secrets add-iam-policy-binding trimtime-database-url --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
+
+# Connect the service to the database
+gcloud run services update $SERVICE --region=$REGION \
+  --add-cloudsql-instances=$CONN \
+  --update-secrets=DATABASE_URL=trimtime-database-url:latest
+```
+
+The app creates its tables on first start. Its log then says `Database: PostgreSQL`. If it says `DATABASE_URL is not set`, the secret isn't attached.
+
+## 2. Scheduled job: reminders and auto-approval on time (TT-027)
+
+Cloud Run pauses the app when nobody is using it, so reminders and the one-hour auto-approval can run late. A Cloud Scheduler job wakes it every 5 minutes. Google gives 3 Scheduler jobs a month free per billing account.
+
+```bash
+gcloud services enable cloudscheduler.googleapis.com
+JOB_TOKEN=$(openssl rand -hex 24)
+printf '%s' "$JOB_TOKEN" | gcloud secrets create trimtime-job-token --data-file=-
+gcloud secrets add-iam-policy-binding trimtime-job-token --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
+gcloud run services update $SERVICE --region=$REGION --update-secrets=JOB_TOKEN=trimtime-job-token:latest
+
+gcloud scheduler jobs create http trimtime-jobs --location=$REGION \
+  --schedule="*/5 * * * *" --http-method=POST \
+  --uri="$URL/api/jobs/run" --headers="X-Job-Token=$JOB_TOKEN"
+```
+
+## 3. Email: password reset links
+
+The app sends reset links through Resend. Its free plan covers 3,000 emails a month and 100 a day, far more than a shop's password resets. Resend has you verify a domain you own (it gives you DNS records to add) so mail isn't marked as spam.
+
+1. Sign up at resend.com, add and verify your domain, and create an API key with sending access.
+2. Add the key and the sender address, plus the app's public address so links point to the right place:
+
+```bash
+printf '%s' 'PASTE_THE_RESEND_KEY' | gcloud secrets create trimtime-resend-key --data-file=-
+gcloud secrets add-iam-policy-binding trimtime-resend-key --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
+gcloud run services update $SERVICE --region=$REGION \
+  --update-secrets=RESEND_API_KEY=trimtime-resend-key:latest \
+  --update-env-vars="EMAIL_FROM=TrimTime <no-reply@yourdomain.com>,PUBLIC_URL=$URL"
+```
+
+Use your own domain for `PUBLIC_URL` instead of `$URL` if the shop has one pointing at the app.
+
+3. In the app, sign in as admin, open Settings, and save **Admin email**. Add each barber's email in **Manage Barbers**.
+
+Until email is set up, "Forgot password?" still works, but the link is only written to the app's log, which only people in the Google Cloud project can read:
+
+```bash
+gcloud logging read 'resource.labels.service_name="trim-time-barber" AND textPayload:"Password reset"' --limit=5 --format='value(textPayload)'
+```
+
+## 4. Texts: Twilio
+
+Twilio charges about $0.0083 a text plus a carrier fee, and $1.15 a month for a number (Twilio's US pricing page). US carriers require every business that texts customers to register first (A2P 10DLC): a brand and a "campaign" describing the messages. Approval can take weeks, so start this first.
+
+1. Create a Twilio account, upgrade it from trial, and buy a local number.
+2. In the Twilio console, register the brand and a campaign for appointment notifications (booking confirmations, reminders, changes). Attach the number to the campaign.
+3. Once the campaign is approved:
+
+```bash
+printf '%s' 'PASTE_THE_AUTH_TOKEN' | gcloud secrets create trimtime-twilio-token --data-file=-
+gcloud secrets add-iam-policy-binding trimtime-twilio-token --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
+gcloud run services update $SERVICE --region=$REGION \
+  --update-secrets=TWILIO_AUTH_TOKEN=trimtime-twilio-token:latest \
+  --update-env-vars="TWILIO_ACCOUNT_SID=ACxxxxxxxx,TWILIO_FROM=+1XXXXXXXXXX"
+```
+
+The app's log then says `SMS: sending via Twilio`, and the admin's message log shows texts as sent.
+
+## 5. Before going public
+
+- **Admin password.** The admin still signs in with `admin` until a new one is set. Once email works (step 3), use "Forgot password?" with the admin email to choose a real password. That replaces `admin` for good and signs out every old admin session. Alternatively, set `ADMIN_PASSWORD` on the service.
+- **Barber logins.** Give each barber a password in Manage Barbers, and an email so they can reset it themselves.
+- **Admin mobile.** Save it in Settings so approval warnings reach you.
+
+## What each setting does
+
+| Setting | Where | Without it |
+| --- | --- | --- |
+| `DATABASE_URL` | secret | Bookings are kept in the container and lost on every deploy |
+| `JOB_TOKEN` | secret | Reminders and auto-approval run only when someone uses the app |
+| `RESEND_API_KEY`, `EMAIL_FROM` | secret, variable | Reset links only go to the app's log |
+| `PUBLIC_URL` | variable | Reset links can't be emailed; texts leave out the web address |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | variable, secret, variable | Texts are logged in the dashboard but not sent |
+| `ADMIN_PASSWORD` | variable (optional) | Admin password is `admin` until reset by email |
+| `DB_POOL_SIZE` | variable (optional) | 5 database connections per app instance |

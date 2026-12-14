@@ -8,7 +8,7 @@
 // with `?` placeholders in the subset both engines understand (ON CONFLICT,
 // RETURNING, partial indexes); only the CREATE TABLE statements differ.
 
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import pg from "pg";
 
 export interface Db {
@@ -28,6 +28,8 @@ export class UniqueViolation extends Error {}
 // ---------------------------------------------------------------- SQLite
 
 export function openSqlite(file = ":memory:"): Db {
+  // Loaded only when used, so production (PostgreSQL) doesn't print SQLite's experimental warning.
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as { DatabaseSync: typeof DatabaseSyncType };
   const db = new DatabaseSync(file);
   const wrap = <T>(fn: () => T): Promise<T> => {
     try {

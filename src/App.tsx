@@ -27,10 +27,11 @@ import {
   UserCheck,
 } from 'lucide-react';
 import {
-  Appointment, AppointmentStatus, Barber, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment, SessionUser, SmsMessage,
+  Appointment, AppointmentStatus, AvailableDays, Barber, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment, SessionUser, SmsMessage,
 } from './types';
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
+import { BookingCalendar } from './components/BookingCalendar';
 
 const TIME_SLOTS = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'];
 const slotLabel = (t: string) => {
@@ -39,7 +40,6 @@ const slotLabel = (t: string) => {
 };
 const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const todayLocal = () => isoDate(new Date());
-const daysFromToday = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return isoDate(d); };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
@@ -164,6 +164,44 @@ function StaffLogin({ barbers, onClose, onSignedIn }: {
   const [who, setWho] = useState('admin');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [forgot, setForgot] = useState(false);
+  const [email, setEmail] = useState('');
+  const [sentMessage, setSentMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const requestReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      setSentMessage((await appointmentService.forgotPassword(email)).message);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (forgot) {
+    return (
+      <Modal title="Reset your password" icon={<KeyRound className="w-5 h-5 text-black/40" />} onClose={onClose}>
+        {sentMessage ? (
+          <div className="space-y-4">
+            <p className="text-sm text-black/70">{sentMessage} The link works for one hour.</p>
+            <button type="button" onClick={() => { setForgot(false); setSentMessage(''); }} className={primaryButton}>Back to sign in</button>
+          </div>
+        ) : (
+          <form onSubmit={requestReset} className="space-y-4">
+            <p className="text-sm text-black/60">Enter the email saved for your staff account. We'll email you a link to choose a new password.</p>
+            <input type="email" required autoFocus placeholder="you@example.com" value={email} onChange={e => setEmail(e.target.value)} className={inputClass} />
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Sending…' : 'Email me a reset link'}</button>
+            <button type="button" onClick={() => { setForgot(false); setError(''); }} className="w-full text-sm text-black/50 hover:text-black">Back to sign in</button>
+          </form>
+        )}
+      </Modal>
+    );
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,7 +229,50 @@ function StaffLogin({ barbers, onClose, onSignedIn }: {
         <input type="password" required autoFocus placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button type="submit" className={primaryButton}>Sign in</button>
+        <button type="button" onClick={() => { setForgot(true); setError(''); }} className="w-full text-sm text-black/50 hover:text-black">Forgot password?</button>
       </form>
+    </Modal>
+  );
+}
+
+// Opened from the emailed reset link (/?reset=…).
+function ResetPassword({ token, onClose, onDone }: { token: string; onClose: () => void; onDone: () => void }) {
+  const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (password !== repeat) { setError("The two passwords don't match"); return; }
+    setBusy(true);
+    try {
+      await appointmentService.resetPassword(token, password);
+      setDone(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Choose a new password" icon={<KeyRound className="w-5 h-5 text-black/40" />} onClose={onClose}>
+      {done ? (
+        <div className="space-y-4">
+          <p className="text-sm text-black/70">Your password has been changed. Anyone signed in with the old password has been signed out.</p>
+          <button type="button" onClick={onDone} className={primaryButton}>Sign in</button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="space-y-4">
+          <input type="password" required minLength={8} autoFocus autoComplete="new-password" placeholder="New password (at least 8 characters)" value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
+          <input type="password" required minLength={8} autoComplete="new-password" placeholder="Type it again" value={repeat} onChange={e => setRepeat(e.target.value)} className={inputClass} />
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save new password'}</button>
+        </form>
+      )}
     </Modal>
   );
 }
@@ -213,12 +294,15 @@ export default function App() {
   const [formTime, setFormTime] = useState('');
   const [premiumAck, setPremiumAck] = useState(false);
   const [daySlots, setDaySlots] = useState<DaySlots | null>(null);
+  const [availableDays, setAvailableDays] = useState<AvailableDays | null>(null);
+  const [daysLoading, setDaysLoading] = useState(false);
   const [bookingError, setBookingError] = useState('');
   const [lastBooking, setLastBooking] = useState<{ booking: CustomerBooking; phone: string } | null>(null);
   const [myBooking, setMyBooking] = useState<{ ref: string; phone: string } | null | false>(false); // false = closed
 
   // staff
   const [showLogin, setShowLogin] = useState(false);
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
   const [editingBarber, setEditingBarber] = useState<Barber | null>(null);
   const [removingBarber, setRemovingBarber] = useState<Barber | null>(null);
@@ -245,6 +329,27 @@ export default function App() {
       .catch(e => setDaySlots({ date: formDate, max_date: '', premium_fee: '', slots: [], message: errorMessage(e) }));
   };
   useEffect(() => { setFormTime(''); setPremiumAck(false); loadSlots(); }, [formBarber, formDate]);
+
+  // Days the chosen barber can be booked (TT-036/TT-038). Barbers are refreshed
+  // too, so a changed booking window or a removed barber shows straight away.
+  const loadDays = (barberId: string, keepDate = true) => {
+    if (!barberId) { setAvailableDays(null); return; }
+    setDaysLoading(true);
+    appointmentService.getAvailableDays(Number(barberId))
+      .then(days => {
+        setAvailableDays(days);
+        if (!keepDate || !days.open_dates.includes(formDate)) setFormDate('');
+      })
+      .catch(() => { setAvailableDays(null); setFormDate(''); fetchBarbers(); })
+      .finally(() => setDaysLoading(false));
+  };
+  const chooseBarber = (barberId: string) => {
+    setFormBarber(barberId);
+    setFormDate('');
+    setAvailableDays(null);
+    fetchBarbers();
+    loadDays(barberId, false);
+  };
 
   useEffect(() => {
     if (view === 'staff' && user) {
@@ -338,9 +443,11 @@ export default function App() {
       form.reset();
       setFormDate('');
       setFormBarber('');
+      setAvailableDays(null);
     } catch (error) {
       setBookingError(errorMessage(error));
       loadSlots(); // a slot may have just been taken
+      loadDays(formBarber);
     } finally {
       setBookingStatus('idle');
     }
@@ -354,7 +461,11 @@ export default function App() {
   const handleReassign = (id: number, barberVal: string) => {
     if (!barberVal) return;
     const name = barbers.find(b => b.id === Number(barberVal))?.name;
-    if (!confirm(`Move this booking to ${name}? ${name} will need to approve it, and the customer will get a text.`)) return;
+    const app = appointments.find(a => a.id === id);
+    const note = app?.status === 'confirmed'
+      ? `It stays confirmed. The customer and ${name} will each get a text.`
+      : `${name} will need to approve it, and the customer will get a text.`;
+    if (!confirm(`Move this booking to ${name}? ${note}`)) return;
     staffAction(() => appointmentService.update(id, { barber_id: Number(barberVal) }));
   };
 
@@ -401,6 +512,12 @@ export default function App() {
     staffAction(() => appointmentService.updateSetting('admin_phone', value), [fetchAdminSettings]);
   };
 
+  const handleAdminEmail = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const value = new FormData(e.currentTarget).get('admin_email') as string;
+    staffAction(() => appointmentService.updateSetting('admin_email', value), [fetchAdminSettings]);
+  };
+
   const handleAddBarber = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -410,6 +527,7 @@ export default function App() {
       specialty: formData.get('specialty') as string,
       password: (formData.get('password') as string) || undefined,
       phone: (formData.get('phone') as string) || undefined,
+      email: (formData.get('email') as string) || undefined,
     }), [fetchBarbers]);
     if (ok) { setShowAddBarber(false); form.reset(); }
   };
@@ -423,6 +541,7 @@ export default function App() {
       specialty: formData.get('specialty') as string,
       password: (formData.get('password') as string) || undefined,
       phone: formData.get('phone') as string,
+      email: formData.get('email') as string,
     }), [fetchBarbers, fetchAppointments]);
     if (ok) setEditingBarber(null);
   };
@@ -445,6 +564,14 @@ export default function App() {
     else if (user) setView('staff');
     else setShowLogin(true);
   };
+
+  // TT-036: Book stays off until barber, day and time are chosen (and the premium fee accepted).
+  const chosenSlot = daySlots?.slots.find(x => x.time === formTime);
+  const canBook = !!formBarber && !!formDate && !!chosenSlot && (chosenSlot.kind !== 'premium' || premiumAck);
+  const bookHint = !formBarber ? 'Choose a barber to continue.'
+    : !formDate ? 'Pick a day to continue.'
+    : !chosenSlot ? 'Pick a time to continue.'
+    : 'Accept the premium fee to continue.';
 
   const shownAppointments = barberFilter === 'all' ? appointments
     : barberFilter === 'unassigned' ? appointments.filter(a => a.barber_id === null)
@@ -587,7 +714,7 @@ export default function App() {
                           <label className={labelClass}>Select Barber</label>
                           <div className="relative">
                             <Scissors className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-black/20" />
-                            <select name="barber_id" required value={formBarber} onChange={e => setFormBarber(e.target.value)} className={`${fieldBase} pl-12 pr-4 py-4 appearance-none`}>
+                            <select name="barber_id" required value={formBarber} onChange={e => chooseBarber(e.target.value)} className={`${fieldBase} pl-12 pr-4 py-4 appearance-none`}>
                               <option value="" disabled>Choose your barber</option>
                               {barbers.map(b => <option key={b.id} value={b.id}>{b.name} — {b.specialty}</option>)}
                             </select>
@@ -597,14 +724,7 @@ export default function App() {
 
                       <div className="space-y-2">
                         <label className={labelClass}>Date</label>
-                        <input
-                          name="date" required type="date" disabled={!formBarber}
-                          min={todayLocal()}
-                          max={daysFromToday(barbers.find(b => String(b.id) === formBarber)?.max_days_ahead ?? 30)}
-                          value={formDate} onChange={e => setFormDate(e.target.value)}
-                          className={`${fieldBase} px-4 py-4 disabled:opacity-50`}
-                        />
-                        {!formBarber && <p className="text-xs text-black/40">Choose a barber first to see their available days.</p>}
+                        <BookingCalendar days={formBarber ? availableDays : null} value={formDate} onChange={setFormDate} loading={daysLoading} />
                       </div>
 
                       {daySlots && (
@@ -653,7 +773,10 @@ export default function App() {
 
                       {bookingError && <p className="text-sm text-red-600">{bookingError}</p>}
 
-                      <button disabled={bookingStatus === 'submitting'} className={primaryButton.replace('py-4', 'py-5')}>
+                      {!canBook && bookingStatus !== 'submitting' && (
+                        <p className="text-xs text-black/40 text-center">{bookHint}</p>
+                      )}
+                      <button disabled={!canBook || bookingStatus === 'submitting'} className={primaryButton.replace('py-4', 'py-5')}>
                         {bookingStatus === 'submitting' ? 'Processing...' : <>Book Appointment <ChevronRight className="w-4 h-4" /></>}
                       </button>
                     </form>
@@ -740,6 +863,15 @@ export default function App() {
                       </div>
                     </form>
 
+                    <form onSubmit={handleAdminEmail} className="space-y-2">
+                      <label className={labelClass}>Admin email (for password reset links)</label>
+                      <div className="flex gap-2">
+                        <input key={settings.admin_email} name="admin_email" type="email" defaultValue={settings.admin_email} placeholder="you@example.com" className={`${inputClass} flex-1`} />
+                        <button type="submit" className="px-6 py-3 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">Save</button>
+                      </div>
+                      <p className="text-sm text-black/40">If you forget the admin password, "Forgot password?" on the sign-in screen emails a reset link here.</p>
+                    </form>
+
                     <form onSubmit={handlePremiumFee} className="space-y-2">
                       <label className={labelClass}>Premium request fee (USD)</label>
                       <div className="flex gap-2 items-center">
@@ -792,7 +924,7 @@ export default function App() {
                         <motion.form
                           initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}
                           onSubmit={handleAddBarber}
-                          className="grid md:grid-cols-5 gap-3 items-end p-4 rounded-xl bg-black/[0.02] border border-black/5"
+                          className="grid md:grid-cols-3 lg:grid-cols-6 gap-3 items-end p-4 rounded-xl bg-black/[0.02] border border-black/5"
                         >
                           <div className="space-y-1">
                             <label className={labelClass}>Name</label>
@@ -805,6 +937,10 @@ export default function App() {
                           <div className="space-y-1">
                             <label className={labelClass}>Mobile (SMS)</label>
                             <input name="phone" type="tel" placeholder="Optional" className="w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5" />
+                          </div>
+                          <div className="space-y-1">
+                            <label className={labelClass}>Email (password resets)</label>
+                            <input name="email" type="email" placeholder="Optional" className="w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5" />
                           </div>
                           <div className="space-y-1">
                             <label className={labelClass}>Login password</label>
@@ -986,6 +1122,16 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
+          {resetToken && (
+            <ResetPassword
+              token={resetToken}
+              onClose={() => { setResetToken(null); window.history.replaceState(null, '', window.location.pathname); }}
+              onDone={() => { setResetToken(null); window.history.replaceState(null, '', window.location.pathname); setShowLogin(true); }}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {showLogin && (
             <StaffLogin
               barbers={barbers}
@@ -1011,6 +1157,10 @@ export default function App() {
                 <div className="space-y-2">
                   <label className={labelClass}>Mobile (for SMS)</label>
                   <input name="phone" type="tel" defaultValue={editingBarber.phone ?? ''} placeholder="Optional" className={inputClass} />
+                </div>
+                <div className="space-y-2">
+                  <label className={labelClass}>Email (for password reset links)</label>
+                  <input name="email" type="email" defaultValue={editingBarber.email ?? ''} placeholder="Optional" className={inputClass} />
                 </div>
                 <div className="space-y-2">
                   <label className={`${labelClass} flex items-center gap-1`}><KeyRound className="w-3 h-3" /> {editingBarber.has_login ? 'Reset login password' : 'Set login password'}</label>
