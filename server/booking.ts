@@ -300,9 +300,12 @@ export async function getPublicSettings(db: Db): Promise<Record<string, string>>
 }
 
 // Shop policies, SMS terms and privacy policy, filled in with the shop's details.
+// Until the shop's name is set, the pages say so instead of naming a generic
+// "Barbershop", so they can't be sent to a texting registration by mistake.
 export async function getPolicies(db: Db) {
   const values = { ...(await getPublicSettings(db)) };
-  return { shop_name: values.shop_name, ...policyPages(values, await setting(db, "shop_policies")) };
+  const ready = !!(await shopSetting(db, "shop_name"));
+  return { shop_name: values.shop_name, ready, ...policyPages(values, await setting(db, "shop_policies")) };
 }
 
 export async function getAdminSettings(db: Db, user: SessionUser | null): Promise<Record<string, string>> {
@@ -311,6 +314,7 @@ export async function getAdminSettings(db: Db, user: SessionUser | null): Promis
     ...(await getPublicSettings(db)),
     admin_phone: await setting(db, "admin_phone"),
     admin_email: await setting(db, "admin_email"),
+    shop_name_set: (await shopSetting(db, "shop_name")) ? "1" : "",
     shop_sms_name: await shopSetting(db, "shop_sms_name"),
     // What the admin edits: their own policies, or the starter set to change.
     shop_policies: (await setting(db, "shop_policies")) || DEFAULT_SHOP_POLICIES,

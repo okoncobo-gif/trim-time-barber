@@ -953,6 +953,11 @@ export default function App() {
                       </p>
                     </div>
 
+                    {!settings.shop_name_set && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                        The shop's name isn't set yet, so the site says "{shopName}" and the policy, text message and privacy pages aren't ready. Fill in Shop details below.
+                      </div>
+                    )}
                     <form onSubmit={handleShopDetails} className="space-y-3">
                       <label className={`${labelClass} flex items-center gap-1`}><Store className="w-3 h-3" /> Shop details</label>
                       <div className="grid md:grid-cols-2 gap-3">

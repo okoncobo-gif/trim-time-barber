@@ -47,7 +47,12 @@ export function PolicyPageView({ page, onNavigate }: { page: PolicyPage; onNavig
       <button onClick={() => onNavigate(null)} className="text-sm text-black/50 hover:text-black">← Back to booking</button>
       <h1 className="font-serif text-5xl tracking-tight">{TITLES[page]}</h1>
       {error && <p className="text-red-600">{error}</p>}
-      {data && (
+      {data && !data.ready && (
+        <p className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-900">
+          This page isn't ready yet: the shop's name hasn't been set. The admin can set it in Settings → Shop details.
+        </p>
+      )}
+      {data?.ready && (
         <>
           <PolicyText text={text} />
           <p className="text-sm text-black/40 pt-6">Last updated: {data.updated}</p>
