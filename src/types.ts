@@ -89,6 +89,16 @@ export interface NewAppointment {
   time: string;
   barber_id: number;
   premium_ack?: boolean;
+  sms_consent?: boolean;
+}
+
+// Policy pages, filled in with the shop's details.
+export interface Policies {
+  shop_name: string;
+  updated: string;
+  policies: string;
+  sms_terms: string;
+  privacy: string;
 }
 
 // What a customer sees about their own booking.
@@ -105,6 +115,7 @@ export interface CustomerBooking {
   can_confirm_attendance: boolean;
   premium: boolean;
   premium_fee: string | null;
+  sms_consent: boolean;
   barber_phone: string | null;
   attendance_window_hours: number;
 }

@@ -28,6 +28,18 @@ Settings you add to the Cloud Run service stay in place across deploys, so each 
 
 Bookings made on the current version are stored inside the container and are lost on the next deploy, as happens today. There is nothing to copy over.
 
+## 0. Shop details
+
+The shop's name, tagline, phone, address and services come from these settings on the Cloud Run service. The admin can change any of them later in Settings → Shop details, which then takes priority. Another shop runs the same code with its own values.
+
+```bash
+gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_NAME=Most Faded Barbershop@SHOP_TAGLINE=Your one stop barbershop for everything you need to look great.@SHOP_PHONE=+1 224 360 0193@SHOP_ADDRESS=549 N Lake St, Mundelein, IL 60060@SHOP_SERVICES=Men's Haircut;Beard Trim;Head Shave;Hot Towel Shave"
+```
+
+(`^@^` tells gcloud the values are separated by `@`, because they contain commas.)
+
+The site then has three pages to link to, for example in a texting registration: `/policies` (shop policies, a starter set to review in Settings), `/sms-terms` (text message terms) and `/privacy` (privacy policy).
+
 ## 1. Database: Cloud SQL for PostgreSQL (TT-001)
 
 Cost: about $8 a month for the smallest machine (db-f1-micro, $0.0105 an hour in us-central1 on Google's pricing page) plus about $0.17 per GB a month of storage, so roughly $10 a month with 10 GB. The smallest machines have no uptime guarantee from Google, which is fine for a single shop.
@@ -81,6 +93,14 @@ gcloud scheduler jobs create http trimtime-jobs --location=$REGION \
   --uri="$URL/api/jobs/run" --headers="X-Job-Token=$JOB_TOKEN"
 ```
 
+To check it works, run the job once and look at its last attempt. An empty status means the app answered OK. A status with code 7 means the token didn't reach the app. Cloud Run's own request log can take a minute or two to show the call, so this is the quicker check.
+
+```bash
+gcloud scheduler jobs run trimtime-jobs --location=$REGION
+sleep 30
+gcloud scheduler jobs describe trimtime-jobs --location=$REGION --format='value(lastAttemptTime,status)'
+```
+
 ## 3. Email: password reset links
 
 The app sends reset links through Resend. Its free plan covers 3,000 emails a month and 100 a day, far more than a shop's password resets. Resend has you verify a domain you own (it gives you DNS records to add) so mail isn't marked as spam.
@@ -123,6 +143,21 @@ gcloud run services update $SERVICE --region=$REGION \
 ```
 
 The app's log then says `SMS: sending via Twilio`, and the admin's message log shows texts as sent.
+
+### Answers for Twilio's campaign registration
+
+Replace `https://YOUR-ADDRESS` with the site's final address.
+
+- **Campaign description:** Appointment notifications for customers of Most Faded Barbershop in Mundelein, IL. Customers who book online and opt in get texts about their own booking: received, confirmed, changed or cancelled, and a reminder before the appointment. Barbers get texts about new and changed bookings on their schedule. No marketing.
+- **How customers opt in:** On the online booking form at https://YOUR-ADDRESS, the customer enters their mobile number and ticks an unchecked box: "Text me about this booking. I agree to get appointment texts from Most Faded Barbershop at the number above … Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help." The box links to the text message terms and privacy policy. Booking works without ticking it.
+- **Terms and conditions URL:** https://YOUR-ADDRESS/sms-terms
+- **Privacy policy URL:** https://YOUR-ADDRESS/privacy
+- **Message frequency:** Varies, usually 2 to 5 messages per booking.
+- **Sample messages:**
+  1. Most Faded: We got your request for Sat, Jan 10, 2:00 PM with Chris. We'll text you when it's confirmed. Code K7Q2XM. Reply STOP to opt out.
+  2. Most Faded: Your appointment Sat, Jan 10, 2:00 PM with Chris is confirmed. See you soon!
+  3. Most Faded: Reminder — Sat, Jan 10, 2:00 PM with Chris. Please confirm you're still coming: My Booking, code K7Q2XM.
+- **Opt-out, help:** STOP and HELP are handled by Twilio's built-in opt-out on the number.
 
 ## 5. Before going public
 

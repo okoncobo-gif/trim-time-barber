@@ -108,6 +108,8 @@ async function startServer() {
 
   // Settings
   app.get("/api/settings", handle(() => booking.getPublicSettings(db)));
+  // Shop policies, SMS terms and privacy policy (public pages).
+  app.get("/api/policies", handle(() => booking.getPolicies(db)));
   app.get("/api/settings/admin", handle(async req => booking.getAdminSettings(db, await userOf(req))));
   app.post("/api/settings", handle(async req => booking.updateSetting(db, await userOf(req), req.body?.key, req.body?.value)));
 
