@@ -2,9 +2,11 @@
 //
 // Nothing here is specific to one barbershop: the shop's name, tagline, phone,
 // address, services and policies are settings the admin edits. Each starts
-// from an environment variable (SHOP_NAME, SHOP_TAGLINE, SHOP_PHONE,
-// SHOP_ADDRESS, SHOP_SERVICES, separated by ";"), so the same code can run
-// another shop with just its own settings.
+// from an environment variable (SHOP_NAME, SHOP_LEGAL_NAME, SHOP_TAGLINE,
+// SHOP_PHONE, SHOP_ADDRESS, SHOP_SERVICES separated by ";"), so the same code
+// can run another shop with just its own settings. SHOP_LEGAL_NAME is the
+// registered business that sends the texts (the one registered with the
+// texting provider), when that isn't the shop itself.
 //
 // Everything here takes a Db (server/db.ts): PostgreSQL in production,
 // SQLite in development and tests. All functions are async.
@@ -76,6 +78,7 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   premium_end: "21:00",           // …until (exclusive) this time, outside the barber's normal hours
   shop_name: "",                  // shown on the site, in emails and texts; empty = SHOP_NAME, else "Barbershop"
   shop_sms_name: "",              // shorter name to start texts with; empty = shop_name
+  shop_legal_name: "",            // registered business that sends the texts, if not the shop itself (optional)
   shop_tagline: "",               // line under the name on the booking page (optional)
   shop_phone: "",                 // shown on the site (optional)
   shop_address: "",               // shown on the site (optional)
@@ -88,17 +91,17 @@ const PUBLIC_SETTINGS = [
   "opening_hours", "approval_mode", "cancel_cutoff_hours", "min_lead_hours",
   "approval_deadline_hours", "approval_warning_hours", "attendance_window_hours", "timezone",
   "premium_fee", "premium_start", "premium_end",
-  "shop_name", "shop_tagline", "shop_phone", "shop_address", "shop_services",
+  "shop_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_legal_name",
 ];
 // Settings the admin may change from the UI.
 const EDITABLE_SETTINGS = [
   "opening_hours", "approval_mode", "admin_phone", "admin_email", "premium_fee",
-  "shop_name", "shop_sms_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies",
+  "shop_name", "shop_sms_name", "shop_legal_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies",
 ];
 // Shop details that may be left empty (then the environment's value, or the default, is used).
-const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies"];
+const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_legal_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies"];
 const SHOP_LIMITS: Record<string, number> = {
-  shop_name: 60, shop_sms_name: 30, shop_tagline: 160, shop_phone: 30, shop_address: 200,
+  shop_name: 60, shop_sms_name: 30, shop_legal_name: 100, shop_tagline: 160, shop_phone: 30, shop_address: 200,
   shop_services: 2000, shop_policies: 10000,
 };
 
