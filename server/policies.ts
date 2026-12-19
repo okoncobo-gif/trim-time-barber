@@ -40,6 +40,7 @@ export const DEFAULT_SHOP_POLICIES = `# Booking
 - If something isn't right, tell us before you leave or within 3 days, and we'll fix it at no charge.`;
 
 const SMS_TERMS = `# {shop_name} appointment texts
+- {sender_line}
 - When you book with {shop_name} and tick the box to get texts, we text the mobile number you give us about that booking: when we receive it, when it's confirmed, changed or cancelled, and a reminder before your appointment. We don't send marketing texts.
 
 # How often
@@ -61,6 +62,7 @@ const SMS_TERMS = `# {shop_name} appointment texts
 
 const PRIVACY = `# Who we are
 - {shop_contact_line}
+- {operator_line}
 
 # What we collect
 - When you book: your name, mobile number, the appointment you chose and whether you agreed to get texts.
@@ -90,7 +92,17 @@ export function fillPlaceholders(text: string, values: Record<string, string>): 
 export function policyPages(values: Record<string, string>, shopPolicies: string) {
   const contact = [values.shop_name, values.shop_address].filter(Boolean).join(", ")
     + (values.shop_phone ? `. Phone: ${values.shop_phone}.` : ".");
-  const fill = (t: string) => fillPlaceholders(t, { ...values, shop_contact_line: contact });
+  // When a separate registered business sends the texts (for example a company
+  // that runs the booking site for the shop), the terms say so by name.
+  const legal = (values.shop_legal_name || "").trim();
+  const separate = legal && legal.toLowerCase() !== (values.shop_name || "").toLowerCase();
+  const sender = separate
+    ? `These texts are sent by ${legal} on behalf of ${values.shop_name}. In these terms, "we" means ${legal} and ${values.shop_name}.`
+    : `These texts are sent by ${values.shop_name}.`;
+  const operator = separate
+    ? `This booking site and its texts are run by ${legal} for ${values.shop_name}. In this policy, "we" means ${legal} and ${values.shop_name}.`
+    : `This booking site and its texts are run by ${values.shop_name}.`;
+  const fill = (t: string) => fillPlaceholders(t, { ...values, shop_contact_line: contact, sender_line: sender, operator_line: operator });
   return {
     updated: POLICIES_UPDATED,
     policies: fill(shopPolicies || DEFAULT_SHOP_POLICIES),

@@ -611,3 +611,30 @@ test("services and tagline: settings, with environment values as the starting po
     delete process.env.SHOP_TAGLINE;
   }
 });
+
+test("the business that sends the texts is named in the terms and privacy policy", async () => {
+  const db = await setup();
+  const saved = process.env.SHOP_NAME;
+  delete process.env.SHOP_NAME;
+  assert.equal((await b.getPolicies(db)).ready, false); // no shop name yet: pages say they aren't ready
+  assert.equal((await b.getAdminSettings(db, admin)).shop_name_set, "");
+  if (saved !== undefined) process.env.SHOP_NAME = saved;
+  await b.updateSetting(db, admin, "shop_name", "Most Faded Barbershop");
+  let p = await b.getPolicies(db);
+  assert.equal(p.ready, true);
+  assert.match(p.sms_terms, /These texts are sent by Most Faded Barbershop\./);
+  assert.match(p.privacy, /run by Most Faded Barbershop\./);
+
+  process.env.SHOP_LEGAL_NAME = "Nextekhub";
+  try {
+    assert.equal((await b.getPublicSettings(db)).shop_legal_name, "Nextekhub");
+    p = await b.getPolicies(db);
+    assert.match(p.sms_terms, /These texts are sent by Nextekhub on behalf of Most Faded Barbershop\./);
+    assert.match(p.privacy, /run by Nextekhub for Most Faded Barbershop\./);
+    // Another shop on the same code sets its own.
+    await b.updateSetting(db, admin, "shop_legal_name", "Corner Cuts LLC");
+    assert.match((await b.getPolicies(db)).sms_terms, /sent by Corner Cuts LLC on behalf of Most Faded Barbershop/);
+  } finally {
+    delete process.env.SHOP_LEGAL_NAME;
+  }
+});

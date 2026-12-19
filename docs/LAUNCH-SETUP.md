@@ -38,6 +38,12 @@ gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_
 
 (`^@^` tells gcloud the values are separated by `@`, because they contain commas.)
 
+If the texts are registered with Twilio under another business (for example a company that runs the site for the shop), set that business too, so the text message terms and privacy policy name it:
+
+```bash
+gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_LEGAL_NAME=Nextekhub"
+```
+
 The site then has three pages to link to, for example in a texting registration: `/policies` (shop policies, a starter set to review in Settings), `/sms-terms` (text message terms) and `/privacy` (privacy policy).
 
 ## 1. Database: Cloud SQL for PostgreSQL (TT-001)
@@ -148,15 +154,17 @@ The app's log then says `SMS: sending via Twilio`, and the admin's message log s
 
 Replace `https://YOUR-ADDRESS` with the site's final address.
 
-- **Campaign description:** Appointment notifications for customers of Most Faded Barbershop in Mundelein, IL. Customers who book online and opt in get texts about their own booking: received, confirmed, changed or cancelled, and a reminder before the appointment. Barbers get texts about new and changed bookings on their schedule. No marketing.
-- **How customers opt in:** On the online booking form at https://YOUR-ADDRESS, the customer enters their mobile number and ticks an unchecked box: "Text me about this booking. I agree to get appointment texts from Most Faded Barbershop at the number above … Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help." The box links to the text message terms and privacy policy. Booking works without ticking it.
+- **Campaign description:** Nextekhub runs the online booking site for Most Faded Barbershop in Mundelein, IL, and sends its appointment texts. Customers who book online and opt in get texts about their own booking: received, confirmed, changed or cancelled, and a reminder before the appointment. Barbers get texts about new and changed bookings on their schedule. No marketing.
+- **How customers opt in:** On the online booking form at https://YOUR-ADDRESS, the customer enters their mobile number and ticks an unchecked box: "Text me about this booking. I agree to get appointment texts from Most Faded Barbershop, sent by Nextekhub, at the number above … Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help." The box links to the text message terms and privacy policy. Booking works without ticking it.
 - **Terms and conditions URL:** https://YOUR-ADDRESS/sms-terms
 - **Privacy policy URL:** https://YOUR-ADDRESS/privacy
 - **Message frequency:** Varies, usually 2 to 5 messages per booking.
-- **Sample messages:**
-  1. Most Faded: We got your request for Sat, Jan 10, 2:00 PM with Chris. We'll text you when it's confirmed. Code K7Q2XM. Reply STOP to opt out.
-  2. Most Faded: Your appointment Sat, Jan 10, 2:00 PM with Chris is confirmed. See you soon!
-  3. Most Faded: Reminder — Sat, Jan 10, 2:00 PM with Chris. Please confirm you're still coming: My Booking, code K7Q2XM.
+- **Sample messages** (exactly as the app sends them, with an example barber and date; texts start with the shorter name for texts if one is set):
+  1. Most Faded Barbershop: We got your request for Sat, Jan 10, 2:00 PM with Chris. We'll text you when it's confirmed. Code K7Q2XM. Reply STOP to opt out.
+  2. Most Faded Barbershop: Your appointment Sat, Jan 10, 2:00 PM with Chris is confirmed. See you soon!
+  3. Most Faded Barbershop: Reminder — Sat, Jan 10, 2:00 PM with Chris. Please confirm you're still coming: https://YOUR-ADDRESS → My Booking, code K7Q2XM.
+  4. Most Faded Barbershop: Your appointment Sat, Jan 10, 2:00 PM has been moved to Sam. Code K7Q2XM.
+  5. Most Faded Barbershop: Sorry — your appointment Sat, Jan 10, 2:00 PM has been cancelled. Please book again or call the shop.
 - **Opt-out, help:** STOP and HELP are handled by Twilio's built-in opt-out on the number.
 
 ## 5. Before going public

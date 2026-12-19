@@ -95,6 +95,7 @@ export interface NewAppointment {
 // Policy pages, filled in with the shop's details.
 export interface Policies {
   shop_name: string;
+  ready: boolean; // false until the shop's name is set
   updated: string;
   policies: string;
   sms_terms: string;

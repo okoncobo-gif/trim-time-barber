@@ -544,7 +544,7 @@ export default function App() {
   const handleShopDetails = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
-    const keys = ['shop_name', 'shop_sms_name', 'shop_tagline', 'shop_phone', 'shop_address', 'shop_services', 'shop_policies'];
+    const keys = ['shop_name', 'shop_sms_name', 'shop_legal_name', 'shop_tagline', 'shop_phone', 'shop_address', 'shop_services', 'shop_policies'];
     const changed = keys.filter(k => ((formData.get(k) as string) ?? '').trim() !== (settings[k] ?? ''));
     if (!changed.length) return;
     staffAction(async () => {
@@ -599,6 +599,14 @@ export default function App() {
     if (ok) setRemovingBarber(null);
   };
 
+  // The logo goes back to the booking page from anywhere, signed in or not.
+  const goHome = () => {
+    if (policyPage) openPage(null);
+    setView('customer');
+    setLastBooking(null);
+    window.scrollTo(0, 0);
+  };
+
   const toggleView = () => {
     if (policyPage) openPage(null);
     if (view === 'staff') setView('customer');
@@ -628,12 +636,17 @@ export default function App() {
       {/* Navigation */}
       <nav className="border-bottom border-black/5 bg-white/50 backdrop-blur-sm sticky top-0 z-50">
         <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          <a
+            href="/"
+            onClick={e => { e.preventDefault(); goHome(); }}
+            className="flex items-center gap-2 rounded-lg hover:opacity-80 transition-opacity"
+            title={`${shopName} home`}
+          >
             <div className="w-8 h-8 bg-black rounded-lg flex items-center justify-center">
               <Scissors className="text-white w-5 h-5" />
             </div>
             <span className="font-serif text-xl font-semibold tracking-tight">{shopName}</span>
-          </div>
+          </a>
 
           <div className="flex items-center gap-2">
             {view === 'customer' && (
@@ -843,7 +856,8 @@ export default function App() {
                       <label className="flex items-start gap-3 text-xs text-black/60 p-3 rounded-xl bg-black/[0.02] border border-black/5">
                         <input type="checkbox" checked={smsConsent} onChange={e => setSmsConsent(e.target.checked)} className="mt-0.5 shrink-0" />
                         <span>
-                          Text me about this booking. I agree to get appointment texts from {shopName} at the number above:
+                          Text me about this booking. I agree to get appointment texts from {shopName}
+                          {settings.shop_legal_name && settings.shop_legal_name !== shopName ? `, sent by ${settings.shop_legal_name},` : ''} at the number above:
                           when my booking is received, confirmed, changed or cancelled, and a reminder before it.
                           Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help.
                           See the {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')}.
@@ -939,11 +953,17 @@ export default function App() {
                       </p>
                     </div>
 
+                    {!settings.shop_name_set && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                        The shop's name isn't set yet, so the site says "{shopName}" and the policy, text message and privacy pages aren't ready. Fill in Shop details below.
+                      </div>
+                    )}
                     <form onSubmit={handleShopDetails} className="space-y-3">
                       <label className={`${labelClass} flex items-center gap-1`}><Store className="w-3 h-3" /> Shop details</label>
                       <div className="grid md:grid-cols-2 gap-3">
                         <input key={`n-${settings.shop_name}`} name="shop_name" required maxLength={60} defaultValue={settings.shop_name} placeholder="Shop name" className={inputClass} />
                         <input key={`s-${settings.shop_sms_name}`} name="shop_sms_name" maxLength={60} defaultValue={settings.shop_sms_name} placeholder="Shorter name for texts (optional)" className={inputClass} />
+                        <input key={`l-${settings.shop_legal_name}`} name="shop_legal_name" maxLength={100} defaultValue={settings.shop_legal_name} placeholder="Business that sends the texts, if not the shop (optional)" className={`${inputClass} md:col-span-2`} />
                         <input key={`p-${settings.shop_phone}`} name="shop_phone" type="tel" defaultValue={settings.shop_phone} placeholder="Shop phone (optional)" className={inputClass} />
                         <input key={`a-${settings.shop_address}`} name="shop_address" maxLength={200} defaultValue={settings.shop_address} placeholder="Shop address (optional)" className={inputClass} />
                         <input key={`t-${settings.shop_tagline}`} name="shop_tagline" maxLength={160} defaultValue={settings.shop_tagline} placeholder="Tagline under the name (optional)" className={`${inputClass} md:col-span-2`} />
