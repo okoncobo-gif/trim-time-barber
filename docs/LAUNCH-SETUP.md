@@ -81,6 +81,14 @@ gcloud scheduler jobs create http trimtime-jobs --location=$REGION \
   --uri="$URL/api/jobs/run" --headers="X-Job-Token=$JOB_TOKEN"
 ```
 
+To check it works, run the job once and look at its last attempt. An empty status means the app answered OK. A status with code 7 means the token didn't reach the app. Cloud Run's own request log can take a minute or two to show the call, so this is the quicker check.
+
+```bash
+gcloud scheduler jobs run trimtime-jobs --location=$REGION
+sleep 30
+gcloud scheduler jobs describe trimtime-jobs --location=$REGION --format='value(lastAttemptTime,status)'
+```
+
 ## 3. Email: password reset links
 
 The app sends reset links through Resend. Its free plan covers 3,000 emails a month and 100 a day, far more than a shop's password resets. Resend has you verify a domain you own (it gives you DNS records to add) so mail isn't marked as spam.
