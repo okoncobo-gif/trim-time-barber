@@ -34,7 +34,6 @@ import {
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
 import { BookingCalendar } from './components/BookingCalendar';
-import { PolicyPage, PolicyPageView, POLICY_PATHS, pageFromPath } from './components/PolicyPages';
 
 const TIME_SLOTS = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'];
 const slotLabel = (t: string) => {
@@ -320,21 +319,12 @@ export default function App() {
   const shopName = settings.shop_name || '';
   const services = (settings.shop_services || '').split('\n').filter(Boolean);
 
-  // Policy pages have their own addresses (/policies, /sms-terms, /privacy) so they can be linked to.
-  const [policyPage, setPolicyPage] = useState<PolicyPage | null>(() => pageFromPath(window.location.pathname));
-  useEffect(() => {
-    const onPop = () => setPolicyPage(pageFromPath(window.location.pathname));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-  const openPage = (page: PolicyPage | null) => {
-    window.history.pushState(null, '', page ? POLICY_PATHS[page] : '/');
-    setPolicyPage(page);
-    if (page) setView('customer');
-    else if (shopName) document.title = `${shopName}: book an appointment`;
-  };
+  // Terms, text message terms, privacy and shop policies are plain pages the
+  // server writes out in full (so anyone, including a texting provider's
+  // checker, can read them without running the app).
+  type PolicyPage = 'terms' | 'sms-terms' | 'privacy' | 'policies';
   const pageLink = (page: PolicyPage, label: string) => (
-    <a href={POLICY_PATHS[page]} onClick={e => { e.preventDefault(); openPage(page); }} className="underline hover:text-black">{label}</a>
+    <a href={`/${page}`} className="underline hover:text-black">{label}</a>
   );
 
   // The browser tab shows the shop's name.
@@ -544,7 +534,7 @@ export default function App() {
   const handleShopDetails = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
-    const keys = ['shop_name', 'shop_sms_name', 'shop_legal_name', 'shop_tagline', 'shop_phone', 'shop_address', 'shop_services', 'shop_policies'];
+    const keys = ['shop_name', 'shop_sms_name', 'shop_legal_name', 'shop_legal_email', 'shop_tagline', 'shop_phone', 'shop_address', 'shop_services', 'shop_policies'];
     const changed = keys.filter(k => ((formData.get(k) as string) ?? '').trim() !== (settings[k] ?? ''));
     if (!changed.length) return;
     staffAction(async () => {
@@ -601,14 +591,12 @@ export default function App() {
 
   // The logo goes back to the booking page from anywhere, signed in or not.
   const goHome = () => {
-    if (policyPage) openPage(null);
     setView('customer');
     setLastBooking(null);
     window.scrollTo(0, 0);
   };
 
   const toggleView = () => {
-    if (policyPage) openPage(null);
     if (view === 'staff') setView('customer');
     else if (user) setView('staff');
     else setShowLogin(true);
@@ -675,11 +663,7 @@ export default function App() {
 
       <main className="flex-1 max-w-5xl mx-auto w-full px-6 py-12">
         <AnimatePresence mode="wait">
-          {policyPage ? (
-            <motion.div key={`page-${policyPage}`} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
-              <PolicyPageView page={policyPage} onNavigate={openPage} />
-            </motion.div>
-          ) : view === 'customer' ? (
+          {view === 'customer' ? (
             <motion.div
               key="customer"
               initial={{ opacity: 0, y: 20 }}
@@ -860,7 +844,7 @@ export default function App() {
                           {settings.shop_legal_name && settings.shop_legal_name !== shopName ? `, sent by ${settings.shop_legal_name},` : ''} at the number above:
                           when my booking is received, confirmed, changed or cancelled, and a reminder before it.
                           Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help.
-                          See the {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')}.
+                          See the {pageLink('terms', 'Terms')}, {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')}.
                         </span>
                       </label>
 
@@ -963,7 +947,8 @@ export default function App() {
                       <div className="grid md:grid-cols-2 gap-3">
                         <input key={`n-${settings.shop_name}`} name="shop_name" required maxLength={60} defaultValue={settings.shop_name} placeholder="Shop name" className={inputClass} />
                         <input key={`s-${settings.shop_sms_name}`} name="shop_sms_name" maxLength={60} defaultValue={settings.shop_sms_name} placeholder="Shorter name for texts (optional)" className={inputClass} />
-                        <input key={`l-${settings.shop_legal_name}`} name="shop_legal_name" maxLength={100} defaultValue={settings.shop_legal_name} placeholder="Business that sends the texts, if not the shop (optional)" className={`${inputClass} md:col-span-2`} />
+                        <input key={`l-${settings.shop_legal_name}`} name="shop_legal_name" maxLength={100} defaultValue={settings.shop_legal_name} placeholder="Business that runs the site and sends the texts, if not the shop (optional)" className={inputClass} />
+                        <input key={`le-${settings.shop_legal_email}`} name="shop_legal_email" type="email" defaultValue={settings.shop_legal_email} placeholder="That business's contact email (optional)" className={inputClass} />
                         <input key={`p-${settings.shop_phone}`} name="shop_phone" type="tel" defaultValue={settings.shop_phone} placeholder="Shop phone (optional)" className={inputClass} />
                         <input key={`a-${settings.shop_address}`} name="shop_address" maxLength={200} defaultValue={settings.shop_address} placeholder="Shop address (optional)" className={inputClass} />
                         <input key={`t-${settings.shop_tagline}`} name="shop_tagline" maxLength={160} defaultValue={settings.shop_tagline} placeholder="Tagline under the name (optional)" className={`${inputClass} md:col-span-2`} />
@@ -1267,7 +1252,7 @@ export default function App() {
             <StaffLogin
               barbers={barbers}
               onClose={() => setShowLogin(false)}
-              onSignedIn={u => { setUser(u); setShowLogin(false); if (policyPage) openPage(null); setView('staff'); }}
+              onSignedIn={u => { setUser(u); setShowLogin(false); setView('staff'); }}
             />
           )}
         </AnimatePresence>
@@ -1371,6 +1356,7 @@ export default function App() {
             <span className="font-serif font-semibold">{shopName}</span>
           </div>
           <div className="flex flex-wrap gap-4 text-sm text-black/50">
+            {pageLink('terms', 'Terms')}
             {pageLink('policies', 'Shop policies')}
             {pageLink('sms-terms', 'Text message terms')}
             {pageLink('privacy', 'Privacy policy')}

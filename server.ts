@@ -110,6 +110,17 @@ async function startServer() {
   app.get("/api/settings", handle(() => booking.getPublicSettings(db)));
   // Shop policies, SMS terms and privacy policy (public pages).
   app.get("/api/policies", handle(() => booking.getPolicies(db)));
+  // The same pages as plain HTML at their own addresses, readable without JavaScript.
+  for (const page of booking.POLICY_PAGES) {
+    app.get(`/${page}`, async (req, res) => {
+      try {
+        res.type("html").send(await booking.getPolicyHtml(db, page));
+      } catch (err) {
+        console.error(err);
+        res.status(500).send("Something went wrong");
+      }
+    });
+  }
   app.get("/api/settings/admin", handle(async req => booking.getAdminSettings(db, await userOf(req))));
   app.post("/api/settings", handle(async req => booking.updateSetting(db, await userOf(req), req.body?.key, req.body?.value)));
 
