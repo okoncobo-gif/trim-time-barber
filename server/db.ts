@@ -1,4 +1,4 @@
-// Database access for TrimTime (TT-001).
+// Database access (TT-001).
 //
 // Production uses PostgreSQL (Google Cloud SQL), chosen by DATABASE_URL.
 // Without DATABASE_URL the app falls back to a local SQLite file, which is

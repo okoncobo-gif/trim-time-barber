@@ -25,6 +25,8 @@ import {
   AlertTriangle,
   MessageSquare,
   UserCheck,
+  MapPin,
+  Store,
 } from 'lucide-react';
 import {
   Appointment, AppointmentStatus, AvailableDays, Barber, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment, SessionUser, SmsMessage,
@@ -313,6 +315,10 @@ export default function App() {
   const [showMessages, setShowMessages] = useState(false);
 
   const isAdmin = user?.role === 'admin';
+  const shopName = settings.shop_name || '';
+
+  // The browser tab shows the shop's name.
+  useEffect(() => { if (shopName) document.title = `${shopName}: book an appointment`; }, [shopName]);
 
   useEffect(() => {
     fetchSettings();
@@ -512,6 +518,18 @@ export default function App() {
     staffAction(() => appointmentService.updateSetting('admin_phone', value), [fetchAdminSettings]);
   };
 
+  // Shop details (name, shorter name for texts, phone, address): saves what changed.
+  const handleShopDetails = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+    const keys = ['shop_name', 'shop_sms_name', 'shop_phone', 'shop_address'];
+    const changed = keys.filter(k => ((formData.get(k) as string) ?? '').trim() !== (settings[k] ?? ''));
+    if (!changed.length) return;
+    staffAction(async () => {
+      for (const k of changed) await appointmentService.updateSetting(k, formData.get(k) as string);
+    }, [fetchAdminSettings]);
+  };
+
   const handleAdminEmail = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const value = new FormData(e.currentTarget).get('admin_email') as string;
@@ -591,7 +609,7 @@ export default function App() {
             <div className="w-8 h-8 bg-black rounded-lg flex items-center justify-center">
               <Scissors className="text-white w-5 h-5" />
             </div>
-            <span className="font-serif text-xl font-semibold tracking-tight">TrimTime</span>
+            <span className="font-serif text-xl font-semibold tracking-tight">{shopName}</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -649,6 +667,28 @@ export default function App() {
                       <p className="font-medium">{settings.opening_hours}</p>
                     </div>
                   </div>
+                  {settings.shop_phone && (
+                    <div className="flex items-center gap-4 group">
+                      <div className="w-12 h-12 rounded-full border border-black/10 flex items-center justify-center group-hover:bg-black group-hover:text-white transition-all">
+                        <Phone className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold uppercase tracking-wider text-black/40">Call the shop</p>
+                        <a className="font-medium hover:underline" href={`tel:${settings.shop_phone}`}>{settings.shop_phone}</a>
+                      </div>
+                    </div>
+                  )}
+                  {settings.shop_address && (
+                    <div className="flex items-center gap-4 group">
+                      <div className="w-12 h-12 rounded-full border border-black/10 flex items-center justify-center group-hover:bg-black group-hover:text-white transition-all">
+                        <MapPin className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold uppercase tracking-wider text-black/40">Find us</p>
+                        <p className="font-medium">{settings.shop_address}</p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -854,6 +894,20 @@ export default function App() {
                           : `New bookings wait for the barber (or admin) to approve them. Anything not approved is approved automatically ${settings.approval_deadline_hours || 1} hour before; the barber and admin get a warning ${settings.approval_warning_hours || 3} hours before.`}
                       </p>
                     </div>
+
+                    <form onSubmit={handleShopDetails} className="space-y-3">
+                      <label className={`${labelClass} flex items-center gap-1`}><Store className="w-3 h-3" /> Shop details</label>
+                      <div className="grid md:grid-cols-2 gap-3">
+                        <input key={`n-${settings.shop_name}`} name="shop_name" required maxLength={60} defaultValue={settings.shop_name} placeholder="Shop name" className={inputClass} />
+                        <input key={`s-${settings.shop_sms_name}`} name="shop_sms_name" maxLength={60} defaultValue={settings.shop_sms_name} placeholder="Shorter name for texts (optional)" className={inputClass} />
+                        <input key={`p-${settings.shop_phone}`} name="shop_phone" type="tel" defaultValue={settings.shop_phone} placeholder="Shop phone (optional)" className={inputClass} />
+                        <input key={`a-${settings.shop_address}`} name="shop_address" maxLength={200} defaultValue={settings.shop_address} placeholder="Shop address (optional)" className={inputClass} />
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <p className="text-sm text-black/40">Shown on the booking page, in emails, and at the start of every text.</p>
+                        <button type="submit" className="px-6 py-3 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">Save</button>
+                      </div>
+                    </form>
 
                     <form onSubmit={handleAdminPhone} className="space-y-2">
                       <label className={labelClass}>Admin mobile (for SMS warnings)</label>
@@ -1237,9 +1291,9 @@ export default function App() {
         <div className="max-w-5xl mx-auto px-6 flex flex-col md:flex-row justify-between items-center gap-8">
           <div className="flex items-center gap-2 opacity-50">
             <Scissors className="w-4 h-4" />
-            <span className="font-serif font-semibold">TrimTime</span>
+            <span className="font-serif font-semibold">{shopName}</span>
           </div>
-          <p className="text-sm text-black/40">© {new Date().getFullYear()} TrimTime Barbershop. All rights reserved.</p>
+          <p className="text-sm text-black/40">© {new Date().getFullYear()} {shopName}. All rights reserved.</p>
         </div>
       </footer>
     </div>

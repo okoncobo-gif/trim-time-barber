@@ -496,3 +496,43 @@ test("staff moves respect double-booking", async () => {
   await expectHttp(b.updateAppointment(db, marcus, await idOf(db, mine.ref), { barber_id: 2 }, NOW), 409);
   await expectHttp(b.updateAppointment(db, admin, await idOf(db, mine.ref), { time: "14:00", barber_id: 2 }, NOW), 409);
 });
+
+test("shop details are settings: name in texts and emails, shorter name for texts, env fallback", async () => {
+  const db = await setup();
+  const saved = process.env.SHOP_NAME;
+  delete process.env.SHOP_NAME;
+  assert.equal((await b.getPublicSettings(db)).shop_name, "Barbershop");
+  process.env.SHOP_NAME = "Corner Cuts";
+  assert.equal((await b.getPublicSettings(db)).shop_name, "Corner Cuts");
+
+  await book(db);
+  assert.match((await msgs(db, "received"))[0].body, /^Corner Cuts: We got your request/);
+
+  await b.updateSetting(db, admin, "shop_name", "Most Faded Barbershop");
+  await b.updateSetting(db, admin, "shop_phone", "(312) 555-0100");
+  await b.updateSetting(db, admin, "shop_address", "123 Main St, Chicago");
+  const pub = await b.getPublicSettings(db);
+  assert.deepEqual([pub.shop_name, pub.shop_phone, pub.shop_address], ["Most Faded Barbershop", "(312) 555-0100", "123 Main St, Chicago"]);
+  await book(db, { time: "15:00" });
+  assert.match((await msgs(db, "received"))[0].body, /^Most Faded Barbershop: /);
+
+  await b.updateSetting(db, admin, "shop_sms_name", "Most Faded");
+  assert.equal("shop_sms_name" in pub, false); // admin only
+  assert.equal((await b.getAdminSettings(db, admin)).shop_sms_name, "Most Faded");
+  await book(db, { time: "16:00" });
+  assert.match((await msgs(db, "received"))[0].body, /^Most Faded: /);
+
+  process.env.PUBLIC_URL = "https://mostfaded.example";
+  await b.updateSetting(db, admin, "admin_email", "owner@example.com");
+  const sent: { subject: string; text: string }[] = [];
+  await b.requestPasswordReset(db, { email: "owner@example.com" }, async (_to, subject, text) => { sent.push({ subject, text }); }, NOW);
+  assert.equal(sent[0].subject, "Most Faded Barbershop: reset your password");
+  assert.match(sent[0].text, /admin account at Most Faded Barbershop/);
+
+  await b.updateSetting(db, admin, "shop_phone", "");
+  assert.equal((await b.getPublicSettings(db)).shop_phone, "");
+  await expectHttp(b.updateSetting(db, admin, "shop_phone", "12"), 400);
+  await expectHttp(b.updateSetting(db, admin, "shop_name", "x".repeat(61)), 400);
+  await expectHttp(b.updateSetting(db, marcus, "shop_name", "Mine"), 403);
+  if (saved === undefined) delete process.env.SHOP_NAME; else process.env.SHOP_NAME = saved;
+});

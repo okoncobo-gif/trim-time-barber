@@ -1,4 +1,8 @@
-// Booking rules, access control, scheduled jobs, SMS and password resets for TrimTime.
+// Booking rules, access control, scheduled jobs, SMS and password resets.
+//
+// Nothing here is specific to one barbershop: the shop's name, phone and
+// address are settings the admin edits (with SHOP_NAME as the starting value),
+// so the same code can run another shop.
 //
 // Everything here takes a Db (server/db.ts): PostgreSQL in production,
 // SQLite in development and tests. All functions are async.
@@ -67,6 +71,10 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   premium_fee: "25",              // flat premium charge in USD, paid at the shop
   premium_start: "07:00",         // premium requests can start from…
   premium_end: "21:00",           // …until (exclusive) this time, outside the barber's normal hours
+  shop_name: "",                  // shown on the site, in emails and texts; empty = SHOP_NAME, else "Barbershop"
+  shop_sms_name: "",              // shorter name to start texts with; empty = shop_name
+  shop_phone: "",                 // shown on the site (optional)
+  shop_address: "",               // shown on the site (optional)
 };
 
 // Settings anyone may read.
@@ -74,9 +82,15 @@ const PUBLIC_SETTINGS = [
   "opening_hours", "approval_mode", "cancel_cutoff_hours", "min_lead_hours",
   "approval_deadline_hours", "approval_warning_hours", "attendance_window_hours", "timezone",
   "premium_fee", "premium_start", "premium_end",
+  "shop_name", "shop_phone", "shop_address",
 ];
 // Settings the admin may change from the UI.
-const EDITABLE_SETTINGS = ["opening_hours", "approval_mode", "admin_phone", "admin_email", "premium_fee"];
+const EDITABLE_SETTINGS = [
+  "opening_hours", "approval_mode", "admin_phone", "admin_email", "premium_fee",
+  "shop_name", "shop_sms_name", "shop_phone", "shop_address",
+];
+// Shop details that may be left empty.
+const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_phone", "shop_address"];
 
 // Until the admin sets a password with a reset link, the admin signs in with
 // ADMIN_PASSWORD (Cloud Run setting) or, if that isn't set, "admin" (TT-019).
@@ -84,7 +98,6 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin";
 const SESSION_HOURS = 12;
 const RESET_LINK_MINUTES = 60;
 const RESETS_PER_HOUR = 3;
-const SHOP = "TrimTime";
 const HOUR = 3_600_000;
 const SETTINGS_CACHE_MS = 5_000;
 
@@ -234,9 +247,17 @@ async function saveSetting(db: Db, key: string, value: string) {
   db.settingsCache = undefined;
 }
 
+// The shop's name: the admin's setting, else SHOP_NAME from the server's
+// environment, else "Barbershop".
+export async function shopName(db: Db): Promise<string> {
+  return (await setting(db, "shop_name")) || process.env.SHOP_NAME?.trim() || "Barbershop";
+}
+const smsName = async (db: Db) => (await setting(db, "shop_sms_name")) || shopName(db);
+
 export async function getPublicSettings(db: Db): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const key of PUBLIC_SETTINGS) out[key] = await setting(db, key);
+  out.shop_name = await shopName(db);
   return out;
 }
 
@@ -246,6 +267,7 @@ export async function getAdminSettings(db: Db, user: SessionUser | null): Promis
     ...(await getPublicSettings(db)),
     admin_phone: await setting(db, "admin_phone"),
     admin_email: await setting(db, "admin_email"),
+    shop_sms_name: await setting(db, "shop_sms_name"),
   };
 }
 
@@ -262,7 +284,9 @@ export async function updateSetting(db: Db, user: SessionUser | null, key: strin
   }
   if (key === "admin_phone") v = v ? cleanPhone(v) : "";
   else if (key === "admin_email") v = cleanOptionalEmail(v) ?? "";
-  else if (!v) throw new HttpError(400, "Value is required");
+  else if (key === "shop_phone") v = v ? cleanPhone(v) : "";
+  else if (!v && !OPTIONAL_SETTINGS.includes(key)) throw new HttpError(400, "Value is required");
+  if (key.startsWith("shop_") && v.length > (key === "shop_address" ? 200 : 60)) throw new HttpError(400, "That's too long");
   await saveSetting(db, key, v);
 }
 
@@ -321,10 +345,11 @@ export function toE164(phone: string): string {
 const publicUrl = () => (process.env.PUBLIC_URL || "").replace(/\/$/, "");
 const lookupHint = (ref: string) => `${publicUrl() ? `${publicUrl()} → ` : ""}My Booking, code ${ref}`;
 
+// Every text starts with the shop's name (or its shorter name for texts).
 async function queueSms(db: Db, appointmentId: number | null, kind: string, toRole: string, phone: string | null | undefined, body: string) {
   if (!phone) return;
   await db.run("INSERT INTO messages (appointment_id, kind, to_role, to_phone, body) VALUES (?, ?, ?, ?, ?)",
-    appointmentId, kind, toRole, toE164(phone), body);
+    appointmentId, kind, toRole, toE164(phone), `${await smsName(db)}: ${body}`);
 }
 
 async function barberOf(db: Db, id: number | null): Promise<any> {
@@ -397,7 +422,7 @@ export async function runDueJobs(db: Db, now = Date.now()) {
           // Premium requests are never auto-approved: nudge the customer to contact the barber.
           if (!app.customer_nudged_at && h > 0 && await claim(db, app.id, "customer_nudged_at", now)) {
             await queueSms(db, app.id, "text_your_barber", "customer", app.customer_phone,
-              `${SHOP}: ${app.barber_name} hasn't accepted your premium request for ${when(app)} yet — ${reach}.`);
+              `${app.barber_name} hasn't accepted your premium request for ${when(app)} yet — ${reach}.`);
             result.nudged++;
           }
           continue;
@@ -411,15 +436,15 @@ export async function runDueJobs(db: Db, now = Date.now()) {
         result.auto_approved++;
         if (h > 0) {
           await queueSms(db, app.id, "text_your_barber", "customer", app.customer_phone,
-            `${SHOP}: Your appointment ${when(app)} with ${app.barber_name} is booked, but ${app.barber_name} hasn't confirmed personally — ${reach} to let them know you're coming.`);
+            `Your appointment ${when(app)} with ${app.barber_name} is booked, but ${app.barber_name} hasn't confirmed personally — ${reach} to let them know you're coming.`);
           result.nudged++;
         }
         continue;
       }
       if (h <= warnAt && !app.warning_sent_at && await claim(db, app.id, "warning_sent_at", now)) {
         const body = app.premium
-          ? `${SHOP}: ${app.customer_name}'s PREMIUM request ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""} still needs approval. Premium requests are not auto-approved.`
-          : `${SHOP}: ${app.customer_name}'s booking ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""} still needs approval. It will be auto-approved ${deadline}h before.`;
+          ? `${app.customer_name}'s PREMIUM request ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""} still needs approval. Premium requests are not auto-approved.`
+          : `${app.customer_name}'s booking ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""} still needs approval. It will be auto-approved ${deadline}h before.`;
         await queueSms(db, app.id, "approval_warning", "barber", (await barberOf(db, app.barber_id))?.phone, body);
         await queueSms(db, app.id, "approval_warning", "admin", adminPhone, body);
         result.warned++;
@@ -430,7 +455,7 @@ export async function runDueJobs(db: Db, now = Date.now()) {
         && await claim(db, app.id, "reminder_sent_at", now)) {
       // Q1: ask the customer to confirm they're still coming.
       await queueSms(db, app.id, "attendance_reminder", "customer", app.customer_phone,
-        `${SHOP}: Reminder — ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""}. Please confirm you're still coming: ${lookupHint(app.ref)}.`);
+        `Reminder — ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""}. Please confirm you're still coming: ${lookupHint(app.ref)}.`);
       result.reminded++;
     }
   }
@@ -556,8 +581,9 @@ export async function requestPasswordReset(db: Db, body: any, sendEmail: EmailSe
     }
     const link = `${publicUrl()}/?reset=${token}`;
     const who = t.role === "admin" ? "the admin account" : `${t.name}'s barber account`;
-    const subject = `${SHOP}: reset your password`;
-    const text = `Someone asked to reset the password for ${who} at ${SHOP}.\n\n` +
+    const shop = await shopName(db);
+    const subject = `${shop}: reset your password`;
+    const text = `Someone asked to reset the password for ${who} at ${shop}.\n\n` +
       `Open this link within ${RESET_LINK_MINUTES} minutes to choose a new password:\n${link}\n\n` +
       `If you didn't ask for this, you can ignore this email. Your password stays the same.`;
     if (!sendEmail) {
@@ -572,7 +598,7 @@ export async function requestPasswordReset(db: Db, body: any, sendEmail: EmailSe
       console.error("Password reset email failed", err);
     }
   }
-  return { success: true, message: "If that email belongs to a TrimTime staff account, a reset link is on its way." };
+  return { success: true, message: "If that email belongs to a staff account here, a reset link is on its way." };
 }
 
 // Step 2: the person opens the link and chooses a new password.
@@ -906,11 +932,11 @@ export async function createAppointment(db: Db, body: any, now = Date.now()) {
   const contact = await barberContact(db, barber_id);
   const premiumNote = premium ? ` Premium request: +$${fee}, paid at the shop.` : "";
   await queueSms(db, app.id, auto ? "confirmed" : "received", "customer", customer_phone, auto
-    ? `${SHOP}: You're booked ${when(app)} with ${app.barber_name}. Code ${app.ref}. Cancel online up to ${await num(db, "cancel_cutoff_hours")}h before.${contact}`
-    : `${SHOP}: We got your ${premium ? "premium " : ""}request for ${when(app)} with ${app.barber_name}. We'll text you when it's confirmed. Code ${app.ref}.${premiumNote}${contact}`);
+    ? `You're booked ${when(app)} with ${app.barber_name}. Code ${app.ref}. Cancel online up to ${await num(db, "cancel_cutoff_hours")}h before.${contact}`
+    : `We got your ${premium ? "premium " : ""}request for ${when(app)} with ${app.barber_name}. We'll text you when it's confirmed. Code ${app.ref}.${premiumNote}${contact}`);
   if (!auto) {
     await queueSms(db, app.id, "new_request", "barber", barber?.phone,
-      `${SHOP}: New ${premium ? `PREMIUM (+$${fee}) ` : ""}booking request from ${customer_name}, ${when(app)}. Please approve in the staff dashboard.`);
+      `New ${premium ? `PREMIUM (+$${fee}) ` : ""}booking request from ${customer_name}, ${when(app)}. Please approve in the staff dashboard.`);
   }
   // A booking made inside the warning/deadline window is handled right away.
   await runDueJobs(db, now);
@@ -942,7 +968,7 @@ export async function cancelByCustomer(db: Db, ref: unknown, phone: unknown, now
   const done = await db.run("UPDATE appointments SET status = 'cancelled', cancelled_by = 'customer' WHERE id = ? AND status <> 'cancelled'", app.id);
   if (done.changes === 1) {
     await queueSms(db, app.id, "cancelled", "barber", (await barberOf(db, app.barber_id))?.phone,
-      `${SHOP}: ${app.customer_name} cancelled ${when(app)}.`);
+      `${app.customer_name} cancelled ${when(app)}.`);
   }
   return lookupAppointment(db, ref, phone, now);
 }
@@ -1068,7 +1094,7 @@ export async function updateAppointment(db: Db, user: SessionUser | null, id: nu
   const phone = updated.customer_phone;
   if (status === "cancelled" && app.status !== "cancelled") {
     await queueSms(db, id, "cancelled", "customer", phone,
-      `${SHOP}: Sorry — your appointment ${when(app)} has been cancelled. Please book again or call the shop.`);
+      `Sorry — your appointment ${when(app)} has been cancelled. Please book again or call the shop.`);
   } else if (moved || rescheduled) {
     const what = moved && rescheduled
       ? `has been moved to ${updated.barber_name}, ${when(updated)}`
@@ -1076,20 +1102,20 @@ export async function updateAppointment(db: Db, user: SessionUser | null, id: nu
       : `has been moved to ${when(updated)}`;
     const tail = updated.status === "pending" ? " We'll text you once it's confirmed." : "";
     await queueSms(db, id, moved ? "reassigned" : "rescheduled", "customer", phone,
-      `${SHOP}: Your appointment ${what}.${tail} Code ${updated.ref}.${await barberContact(db, updated.barber_id)}`);
+      `Your appointment ${what}.${tail} Code ${updated.ref}.${await barberContact(db, updated.barber_id)}`);
     if (moved) {
       const newBarberPhone = (await barberOf(db, barber_id))?.phone;
       if (updated.status === "pending") {
         await queueSms(db, id, "new_request", "barber", newBarberPhone,
-          `${SHOP}: ${updated.customer_name}'s booking ${when(updated)} was moved to you. Please approve it.`);
+          `${updated.customer_name}'s booking ${when(updated)} was moved to you. Please approve it.`);
       } else {
         await queueSms(db, id, "new_customer", "barber", newBarberPhone,
-          `${SHOP}: New customer on your schedule: ${updated.customer_name}, ${when(updated)} (moved to you, already confirmed).`);
+          `New customer on your schedule: ${updated.customer_name}, ${when(updated)} (moved to you, already confirmed).`);
       }
     }
   } else if (status === "confirmed" && app.status !== "confirmed") {
     await queueSms(db, id, "confirmed", "customer", phone,
-      `${SHOP}: Your appointment ${when(updated)} with ${updated.barber_name} is confirmed. See you soon!${await barberContact(db, updated.barber_id)}`);
+      `Your appointment ${when(updated)} with ${updated.barber_name} is confirmed. See you soon!${await barberContact(db, updated.barber_id)}`);
   }
   await runDueJobs(db, now);
 }
