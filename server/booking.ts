@@ -986,8 +986,8 @@ export async function createAppointment(db: Db, body: any, now = Date.now()) {
   const contact = await barberContact(db, barber_id);
   const premiumNote = premium ? ` Premium request: +$${fee}, paid at the shop.` : "";
   await queueSms(db, app.id, auto ? "confirmed" : "received", "customer", customer_phone, auto
-    ? `You're booked ${when(app)} with ${app.barber_name}. Code ${app.ref}. Cancel online up to ${await num(db, "cancel_cutoff_hours")}h before.${contact}`
-    : `We got your ${premium ? "premium " : ""}request for ${when(app)} with ${app.barber_name}. We'll text you when it's confirmed. Code ${app.ref}.${premiumNote}${contact}`);
+    ? `You're booked ${when(app)} with ${app.barber_name}. Code ${app.ref}. Cancel online up to ${await num(db, "cancel_cutoff_hours")}h before.${contact} Reply STOP to opt out.`
+    : `We got your ${premium ? "premium " : ""}request for ${when(app)} with ${app.barber_name}. We'll text you when it's confirmed. Code ${app.ref}.${premiumNote}${contact} Reply STOP to opt out.`);
   if (!auto) {
     await queueSms(db, app.id, "new_request", "barber", barber?.phone,
       `New ${premium ? `PREMIUM (+$${fee}) ` : ""}booking request from ${customer_name}, ${when(app)}. Please approve in the staff dashboard.`);

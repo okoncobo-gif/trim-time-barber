@@ -154,9 +154,9 @@ Replace `https://YOUR-ADDRESS` with the site's final address.
 - **Privacy policy URL:** https://YOUR-ADDRESS/privacy
 - **Message frequency:** Varies, usually 2 to 5 messages per booking.
 - **Sample messages:**
-  1. Most Faded: We got your request for Sat, Jan 10, 2:00 PM with Marcus. We'll text you when it's confirmed. Code K7Q2XM. Reply STOP to opt out.
-  2. Most Faded: Your appointment Sat, Jan 10, 2:00 PM with Marcus is confirmed. See you soon!
-  3. Most Faded: Reminder — Sat, Jan 10, 2:00 PM with Marcus. Please confirm you're still coming: My Booking, code K7Q2XM.
+  1. Most Faded: We got your request for Sat, Jan 10, 2:00 PM with Chris. We'll text you when it's confirmed. Code K7Q2XM. Reply STOP to opt out.
+  2. Most Faded: Your appointment Sat, Jan 10, 2:00 PM with Chris is confirmed. See you soon!
+  3. Most Faded: Reminder — Sat, Jan 10, 2:00 PM with Chris. Please confirm you're still coming: My Booking, code K7Q2XM.
 - **Opt-out, help:** STOP and HELP are handled by Twilio's built-in opt-out on the number.
 
 ## 5. Before going public
