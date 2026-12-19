@@ -599,6 +599,14 @@ export default function App() {
     if (ok) setRemovingBarber(null);
   };
 
+  // The logo goes back to the booking page from anywhere, signed in or not.
+  const goHome = () => {
+    if (policyPage) openPage(null);
+    setView('customer');
+    setLastBooking(null);
+    window.scrollTo(0, 0);
+  };
+
   const toggleView = () => {
     if (policyPage) openPage(null);
     if (view === 'staff') setView('customer');
@@ -628,12 +636,17 @@ export default function App() {
       {/* Navigation */}
       <nav className="border-bottom border-black/5 bg-white/50 backdrop-blur-sm sticky top-0 z-50">
         <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          <a
+            href="/"
+            onClick={e => { e.preventDefault(); goHome(); }}
+            className="flex items-center gap-2 rounded-lg hover:opacity-80 transition-opacity"
+            title={`${shopName} home`}
+          >
             <div className="w-8 h-8 bg-black rounded-lg flex items-center justify-center">
               <Scissors className="text-white w-5 h-5" />
             </div>
             <span className="font-serif text-xl font-semibold tracking-tight">{shopName}</span>
-          </div>
+          </a>
 
           <div className="flex items-center gap-2">
             {view === 'customer' && (
