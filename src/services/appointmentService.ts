@@ -1,5 +1,5 @@
 import {
-  Appointment, AvailableDays, Barber, BarberAvailability, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment,
+  Appointment, AvailableDays, Barber, Policies, BarberAvailability, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment,
   SessionUser, SmsMessage,
 } from '../types';
 
@@ -72,6 +72,7 @@ export const appointmentService = {
 
   // Settings
   getSettings: () => api<Record<string, string>>('GET', '/api/settings'),
+  getPolicies: () => api<Policies>('GET', '/api/policies'),
   getAdminSettings: () => api<Record<string, string>>('GET', '/api/settings/admin'),
   getMessages: () => api<SmsMessage[]>('GET', '/api/messages'),
   updateSetting: (key: string, value: string) => api<void>('POST', '/api/settings', { key, value }),

@@ -1,8 +1,10 @@
 // Booking rules, access control, scheduled jobs, SMS and password resets.
 //
-// Nothing here is specific to one barbershop: the shop's name, phone and
-// address are settings the admin edits (with SHOP_NAME as the starting value),
-// so the same code can run another shop.
+// Nothing here is specific to one barbershop: the shop's name, tagline, phone,
+// address, services and policies are settings the admin edits. Each starts
+// from an environment variable (SHOP_NAME, SHOP_TAGLINE, SHOP_PHONE,
+// SHOP_ADDRESS, SHOP_SERVICES, separated by ";"), so the same code can run
+// another shop with just its own settings.
 //
 // Everything here takes a Db (server/db.ts): PostgreSQL in production,
 // SQLite in development and tests. All functions are async.
@@ -18,6 +20,7 @@
 
 import crypto from "node:crypto";
 import type { Db } from "./db.ts";
+import { DEFAULT_SHOP_POLICIES, policyPages } from "./policies.ts";
 import { UniqueViolation } from "./db.ts";
 
 export { UniqueViolation };
@@ -73,8 +76,11 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   premium_end: "21:00",           // …until (exclusive) this time, outside the barber's normal hours
   shop_name: "",                  // shown on the site, in emails and texts; empty = SHOP_NAME, else "Barbershop"
   shop_sms_name: "",              // shorter name to start texts with; empty = shop_name
+  shop_tagline: "",               // line under the name on the booking page (optional)
   shop_phone: "",                 // shown on the site (optional)
   shop_address: "",               // shown on the site (optional)
+  shop_services: "",              // one service per line, shown on the booking page (optional)
+  shop_policies: "",              // shop policies page; empty = the starter policies in policies.ts
 };
 
 // Settings anyone may read.
@@ -82,15 +88,19 @@ const PUBLIC_SETTINGS = [
   "opening_hours", "approval_mode", "cancel_cutoff_hours", "min_lead_hours",
   "approval_deadline_hours", "approval_warning_hours", "attendance_window_hours", "timezone",
   "premium_fee", "premium_start", "premium_end",
-  "shop_name", "shop_phone", "shop_address",
+  "shop_name", "shop_tagline", "shop_phone", "shop_address", "shop_services",
 ];
 // Settings the admin may change from the UI.
 const EDITABLE_SETTINGS = [
   "opening_hours", "approval_mode", "admin_phone", "admin_email", "premium_fee",
-  "shop_name", "shop_sms_name", "shop_phone", "shop_address",
+  "shop_name", "shop_sms_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies",
 ];
-// Shop details that may be left empty.
-const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_phone", "shop_address"];
+// Shop details that may be left empty (then the environment's value, or the default, is used).
+const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies"];
+const SHOP_LIMITS: Record<string, number> = {
+  shop_name: 60, shop_sms_name: 30, shop_tagline: 160, shop_phone: 30, shop_address: 200,
+  shop_services: 2000, shop_policies: 10000,
+};
 
 // Until the admin sets a password with a reset link, the admin signs in with
 // ADMIN_PASSWORD (Cloud Run setting) or, if that isn't set, "admin" (TT-019).
@@ -178,6 +188,9 @@ export async function initDb(db: Db) {
   await addColumnIfMissing(db, "appointments", "premium", "INTEGER DEFAULT 0");  // outside normal hours
   await addColumnIfMissing(db, "appointments", "premium_fee", "TEXT");           // fee quoted when booked
   await addColumnIfMissing(db, "appointments", "customer_nudged_at", "TEXT");    // 'text your barber' reminder queued
+  // Customer agreed to get texts about this booking. Bookings made before the
+  // form asked are treated as agreed, since that form said they'd be texted.
+  await addColumnIfMissing(db, "appointments", "sms_consent", "INTEGER DEFAULT 1");
 
   for (const row of await db.all("SELECT id FROM appointments WHERE ref IS NULL")) {
     await db.run("UPDATE appointments SET ref = ? WHERE id = ?", await newRef(db), row.id);
@@ -198,15 +211,29 @@ export async function initDb(db: Db) {
   await db.run("INSERT INTO settings (key, value) VALUES ('session_secret', ?) ON CONFLICT (key) DO NOTHING",
     crypto.randomBytes(32).toString("hex"));
 
-  // Starter barbers, added once for a brand-new database.
-  const fresh = await db.run("INSERT INTO settings (key, value) VALUES ('seeded', '1') ON CONFLICT (key) DO NOTHING");
-  if (fresh.changes === 1 && Number((await db.get("SELECT COUNT(*) AS n FROM barbers")).n) === 0) {
-    for (const [name, specialty] of [["Marcus", "Fades & Tapers"], ["Devon", "Classic Cuts"], ["Jay", "Beard Grooming"]]) {
-      await db.run("INSERT INTO barbers (name, specialty) VALUES (?, ?)", name, specialty);
+  // Sample barbers are added only for development and tests (SEED_SAMPLE_BARBERS=1).
+  // A real shop starts with none, and the samples earlier versions added are
+  // removed if nobody has touched them (no login, phone, email, hours or bookings).
+  if (process.env.SEED_SAMPLE_BARBERS === "1") {
+    const fresh = await db.run("INSERT INTO settings (key, value) VALUES ('seeded', '1') ON CONFLICT (key) DO NOTHING");
+    if (fresh.changes === 1 && Number((await db.get("SELECT COUNT(*) AS n FROM barbers")).n) === 0) {
+      for (const [name, specialty] of SAMPLE_BARBERS) {
+        await db.run("INSERT INTO barbers (name, specialty) VALUES (?, ?)", name, specialty);
+      }
+    }
+  } else {
+    for (const [name, specialty] of SAMPLE_BARBERS) {
+      await db.run(`DELETE FROM barbers WHERE name = ? AND specialty = ?
+        AND password_hash IS NULL AND phone IS NULL AND email IS NULL AND schedule IS NULL AND max_days_ahead IS NULL
+        AND COALESCE(accepts_premium, 0) = 0
+        AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.barber_id = barbers.id)
+        AND NOT EXISTS (SELECT 1 FROM time_off t WHERE t.barber_id = barbers.id)`, name, specialty);
     }
   }
   db.settingsCache = undefined;
 }
+
+const SAMPLE_BARBERS = [["Marcus", "Fades & Tapers"], ["Devon", "Classic Cuts"], ["Jay", "Beard Grooming"]];
 
 async function addColumnIfMissing(db: Db, table: string, column: string, type: string) {
   if (db.dialect === "postgres") {
@@ -247,18 +274,32 @@ async function saveSetting(db: Db, key: string, value: string) {
   db.settingsCache = undefined;
 }
 
-// The shop's name: the admin's setting, else SHOP_NAME from the server's
-// environment, else "Barbershop".
-export async function shopName(db: Db): Promise<string> {
-  return (await setting(db, "shop_name")) || process.env.SHOP_NAME?.trim() || "Barbershop";
+// A shop detail: the admin's setting, else its environment variable
+// (shop_tagline → SHOP_TAGLINE; SHOP_SERVICES separated by ";").
+async function shopSetting(db: Db, key: string): Promise<string> {
+  const saved = await setting(db, key);
+  if (saved) return saved;
+  const env = process.env[key.toUpperCase()]?.trim() ?? "";
+  return key === "shop_services" ? env.split(";").map(x => x.trim()).filter(Boolean).join("\n") : env;
 }
-const smsName = async (db: Db) => (await setting(db, "shop_sms_name")) || shopName(db);
+
+// The shop's name: the admin's setting, else SHOP_NAME, else "Barbershop".
+export async function shopName(db: Db): Promise<string> {
+  return (await shopSetting(db, "shop_name")) || "Barbershop";
+}
+const smsName = async (db: Db) => (await shopSetting(db, "shop_sms_name")) || shopName(db);
 
 export async function getPublicSettings(db: Db): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const key of PUBLIC_SETTINGS) out[key] = await setting(db, key);
+  for (const key of PUBLIC_SETTINGS) out[key] = key.startsWith("shop_") ? await shopSetting(db, key) : await setting(db, key);
   out.shop_name = await shopName(db);
   return out;
+}
+
+// Shop policies, SMS terms and privacy policy, filled in with the shop's details.
+export async function getPolicies(db: Db) {
+  const values = { ...(await getPublicSettings(db)) };
+  return { shop_name: values.shop_name, ...policyPages(values, await setting(db, "shop_policies")) };
 }
 
 export async function getAdminSettings(db: Db, user: SessionUser | null): Promise<Record<string, string>> {
@@ -267,7 +308,9 @@ export async function getAdminSettings(db: Db, user: SessionUser | null): Promis
     ...(await getPublicSettings(db)),
     admin_phone: await setting(db, "admin_phone"),
     admin_email: await setting(db, "admin_email"),
-    shop_sms_name: await setting(db, "shop_sms_name"),
+    shop_sms_name: await shopSetting(db, "shop_sms_name"),
+    // What the admin edits: their own policies, or the starter set to change.
+    shop_policies: (await setting(db, "shop_policies")) || DEFAULT_SHOP_POLICIES,
   };
 }
 
@@ -275,7 +318,9 @@ export async function updateSetting(db: Db, user: SessionUser | null, key: strin
   requireAdmin(user);
   if (!EDITABLE_SETTINGS.includes(key)) throw new HttpError(400, `Setting '${key}' cannot be changed`);
   if (typeof value !== "string") throw new HttpError(400, "Value is required");
-  let v = value.trim();
+  let v = key === "shop_services" || key === "shop_policies"
+    ? value.replace(/\r\n/g, "\n").trim()
+    : value.trim();
   if (key === "approval_mode" && !["auto", "manual"].includes(v)) {
     throw new HttpError(400, "approval_mode must be 'auto' or 'manual'");
   }
@@ -286,7 +331,10 @@ export async function updateSetting(db: Db, user: SessionUser | null, key: strin
   else if (key === "admin_email") v = cleanOptionalEmail(v) ?? "";
   else if (key === "shop_phone") v = v ? cleanPhone(v) : "";
   else if (!v && !OPTIONAL_SETTINGS.includes(key)) throw new HttpError(400, "Value is required");
-  if (key.startsWith("shop_") && v.length > (key === "shop_address" ? 200 : 60)) throw new HttpError(400, "That's too long");
+  if (key.startsWith("shop_") && v.length > SHOP_LIMITS[key]) throw new HttpError(400, "That's too long");
+  if (key === "shop_services") v = v.split("\n").map(x => x.trim()).filter(Boolean).join("\n");
+  // Saving the starter policies unchanged keeps following future updates to them.
+  if (key === "shop_policies" && v === DEFAULT_SHOP_POLICIES.trim()) v = "";
   await saveSetting(db, key, v);
 }
 
@@ -346,8 +394,13 @@ const publicUrl = () => (process.env.PUBLIC_URL || "").replace(/\/$/, "");
 const lookupHint = (ref: string) => `${publicUrl() ? `${publicUrl()} → ` : ""}My Booking, code ${ref}`;
 
 // Every text starts with the shop's name (or its shorter name for texts).
+// Customers get texts only if they agreed to them on the booking form.
 async function queueSms(db: Db, appointmentId: number | null, kind: string, toRole: string, phone: string | null | undefined, body: string) {
   if (!phone) return;
+  if (toRole === "customer" && appointmentId !== null) {
+    const app = await db.get("SELECT sms_consent FROM appointments WHERE id = ?", appointmentId);
+    if (app && !Number(app.sms_consent)) return;
+  }
   await db.run("INSERT INTO messages (appointment_id, kind, to_role, to_phone, body) VALUES (?, ?, ?, ?, ?)",
     appointmentId, kind, toRole, toE164(phone), `${await smsName(db)}: ${body}`);
 }
@@ -878,6 +931,7 @@ async function publicView(db: Db, app: any, now: number) {
     cancel_cutoff_hours: cutoff,
     premium: !!app.premium,
     premium_fee: app.premium_fee ?? null,
+    sms_consent: !!Number(app.sms_consent),
     barber_phone: (await barberOf(db, app.barber_id))?.phone ?? null,
     customer_confirmed: !!app.customer_confirmed_at,
     can_confirm_attendance: app.status !== "cancelled" && !app.customer_confirmed_at && h > 0 && h <= window,
@@ -919,9 +973,9 @@ export async function createAppointment(db: Db, body: any, now = Date.now()) {
   let inserted: any;
   try {
     inserted = await db.get(
-      "INSERT INTO appointments (customer_name, customer_phone, date, time, barber_id, status, ref, approved_by, premium, premium_fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      "INSERT INTO appointments (customer_name, customer_phone, date, time, barber_id, status, ref, approved_by, premium, premium_fee, sms_consent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
       customer_name, customer_phone, date, time, barber_id, auto ? "confirmed" : "pending", await newRef(db), auto ? "auto" : null,
-      premium ? 1 : 0, premium ? fee : null);
+      premium ? 1 : 0, premium ? fee : null, body?.sms_consent === true ? 1 : 0);
   } catch (err) {
     // Someone else booked the same slot a moment earlier.
     if (err instanceof UniqueViolation) throw new HttpError(409, takenMessage);

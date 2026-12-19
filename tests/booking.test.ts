@@ -11,6 +11,9 @@ import pg from "pg";
 import * as b from "../server/booking.ts";
 import { openSqlite, openPostgres, type Db } from "../server/db.ts";
 
+// The tests use three sample barbers (Marcus = 1, Devon = 2, Jay = 3).
+process.env.SEED_SAMPLE_BARBERS = "1";
+
 // Fixed "now": Tue 2026-11-10 10:00 in Chicago (UTC-6) = 16:00 UTC.
 const NOW = Date.UTC(2026, 10, 10, 16, 0);
 const H = 3_600_000;
@@ -58,7 +61,7 @@ async function setup() {
 function book(db: Db, over: any = {}, now = NOW) {
   return b.createAppointment(db, {
     customer_name: "Sam", customer_phone: "(555) 123-4567",
-    date: "2026-11-11", time: "14:00", barber_id: 1, ...over,
+    date: "2026-11-11", time: "14:00", barber_id: 1, sms_consent: true, ...over,
   }, now);
 }
 const idOf = async (db: Db, ref: string) => (await b.listAppointments(db, admin, NOW)).find((a: any) => a.ref === ref).id;
@@ -535,4 +538,76 @@ test("shop details are settings: name in texts and emails, shorter name for text
   await expectHttp(b.updateSetting(db, admin, "shop_name", "x".repeat(61)), 400);
   await expectHttp(b.updateSetting(db, marcus, "shop_name", "Mine"), 403);
   if (saved === undefined) delete process.env.SHOP_NAME; else process.env.SHOP_NAME = saved;
+});
+
+test("SMS consent: customers who don't tick the box get no texts; staff still do", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
+  const app = await book(db, { sms_consent: false, date: "2026-11-12", time: "10:00" });
+  assert.equal(app.sms_consent, false);
+  assert.equal((await msgs(db)).filter((m: any) => m.to_role === "customer").length, 0);
+  assert.equal((await msgs(db, "new_request")).length, 1); // barber still told
+  await b.updateAppointment(db, marcus, await idOf(db, app.ref), { status: "confirmed" }, NOW);
+  await b.runDueJobs(db, NOW + 25 * H);
+  assert.equal((await msgs(db)).filter((m: any) => m.to_role === "customer").length, 0);
+  assert.equal((await book(db, { time: "15:00" })).sms_consent, true);
+  assert.equal((await msgs(db)).filter((m: any) => m.to_role === "customer").length, 1);
+});
+
+test("a real shop starts with no sample barbers; untouched samples from earlier versions are removed", async () => {
+  const db = await setup(); // has the 3 samples
+  await b.updateBarber(db, admin, 2, { phone: "555-777-0002" }); // Devon has been set up, so keeps
+  await book(db, { barber_id: 3 }); // Jay has a booking, so keeps
+  delete process.env.SEED_SAMPLE_BARBERS;
+  try {
+    await b.initDb(db);
+    assert.deepEqual((await b.listBarbers(db, null)).map((x: any) => x.name), ["Devon", "Jay"]);
+    const fresh = await setup();
+    assert.equal((await b.listBarbers(fresh, null)).length, 0);
+  } finally {
+    process.env.SEED_SAMPLE_BARBERS = "1";
+  }
+});
+
+test("shop policies, SMS terms and privacy policy use the shop's details; policies are editable", async () => {
+  const db = await setup();
+  await b.updateSetting(db, admin, "shop_name", "Most Faded Barbershop");
+  await b.updateSetting(db, admin, "shop_phone", "+1 224 360 0193");
+  await b.updateSetting(db, admin, "shop_address", "549 N Lake St, Mundelein, IL 60060");
+  await b.updateSetting(db, admin, "premium_fee", "30");
+  let p = await b.getPolicies(db);
+  assert.match(p.policies, /cancel online up to 2 hours before/);
+  assert.match(p.policies, /premium fee of \$30/);
+  assert.match(p.policies, /call us at \+1 224 360 0193/);
+  assert.doesNotMatch(p.policies + p.sms_terms + p.privacy, /\{\w+\}/); // no placeholders left
+  assert.match(p.sms_terms, /Reply STOP/);
+  assert.match(p.sms_terms, /Message and data rates may apply/);
+  assert.match(p.privacy, /Most Faded Barbershop, 549 N Lake St, Mundelein, IL 60060\. Phone: \+1 224 360 0193\./);
+  assert.match(p.privacy, /No mobile information will be shared with third parties or affiliates for marketing/);
+
+  // The admin sees the starter policies to edit, and can replace them.
+  assert.match((await b.getAdminSettings(db, admin)).shop_policies, /^# Booking/);
+  await b.updateSetting(db, admin, "shop_policies", "# Walk-ins\r\n- Walk-ins welcome when a chair is free.");
+  p = await b.getPolicies(db);
+  assert.equal(p.policies, "# Walk-ins\n- Walk-ins welcome when a chair is free.");
+  await b.updateSetting(db, admin, "shop_policies", ""); // back to the starter set
+  assert.match((await b.getPolicies(db)).policies, /^# Booking/);
+  await expectHttp(b.updateSetting(db, admin, "shop_policies", "x".repeat(10001)), 400);
+});
+
+test("services and tagline: settings, with environment values as the starting point", async () => {
+  const db = await setup();
+  process.env.SHOP_SERVICES = "Men's Haircut; Beard Trim ;;Head Shave";
+  process.env.SHOP_TAGLINE = "Look sharp.";
+  try {
+    let pub = await b.getPublicSettings(db);
+    assert.equal(pub.shop_services, "Men's Haircut\nBeard Trim\nHead Shave");
+    assert.equal(pub.shop_tagline, "Look sharp.");
+    await b.updateSetting(db, admin, "shop_services", " Men's Haircut \n\nHot Towel Shave\n");
+    pub = await b.getPublicSettings(db);
+    assert.equal(pub.shop_services, "Men's Haircut\nHot Towel Shave");
+  } finally {
+    delete process.env.SHOP_SERVICES;
+    delete process.env.SHOP_TAGLINE;
+  }
 });

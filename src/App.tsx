@@ -34,6 +34,7 @@ import {
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
 import { BookingCalendar } from './components/BookingCalendar';
+import { PolicyPage, PolicyPageView, POLICY_PATHS, pageFromPath } from './components/PolicyPages';
 
 const TIME_SLOTS = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'];
 const slotLabel = (t: string) => {
@@ -295,6 +296,7 @@ export default function App() {
   const [formDate, setFormDate] = useState('');
   const [formTime, setFormTime] = useState('');
   const [premiumAck, setPremiumAck] = useState(false);
+  const [smsConsent, setSmsConsent] = useState(false);
   const [daySlots, setDaySlots] = useState<DaySlots | null>(null);
   const [availableDays, setAvailableDays] = useState<AvailableDays | null>(null);
   const [daysLoading, setDaysLoading] = useState(false);
@@ -316,6 +318,24 @@ export default function App() {
 
   const isAdmin = user?.role === 'admin';
   const shopName = settings.shop_name || '';
+  const services = (settings.shop_services || '').split('\n').filter(Boolean);
+
+  // Policy pages have their own addresses (/policies, /sms-terms, /privacy) so they can be linked to.
+  const [policyPage, setPolicyPage] = useState<PolicyPage | null>(() => pageFromPath(window.location.pathname));
+  useEffect(() => {
+    const onPop = () => setPolicyPage(pageFromPath(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const openPage = (page: PolicyPage | null) => {
+    window.history.pushState(null, '', page ? POLICY_PATHS[page] : '/');
+    setPolicyPage(page);
+    if (page) setView('customer');
+    else if (shopName) document.title = `${shopName}: book an appointment`;
+  };
+  const pageLink = (page: PolicyPage, label: string) => (
+    <a href={POLICY_PATHS[page]} onClick={e => { e.preventDefault(); openPage(page); }} className="underline hover:text-black">{label}</a>
+  );
 
   // The browser tab shows the shop's name.
   useEffect(() => { if (shopName) document.title = `${shopName}: book an appointment`; }, [shopName]);
@@ -442,6 +462,7 @@ export default function App() {
       time: formTime,
       barber_id: Number(formBarber),
       premium_ack: premiumAck,
+      sms_consent: smsConsent,
     };
     try {
       const booking = await appointmentService.create(newApp);
@@ -450,6 +471,7 @@ export default function App() {
       setFormDate('');
       setFormBarber('');
       setAvailableDays(null);
+      setSmsConsent(false);
     } catch (error) {
       setBookingError(errorMessage(error));
       loadSlots(); // a slot may have just been taken
@@ -522,7 +544,7 @@ export default function App() {
   const handleShopDetails = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const formData = new FormData(e.currentTarget);
-    const keys = ['shop_name', 'shop_sms_name', 'shop_phone', 'shop_address'];
+    const keys = ['shop_name', 'shop_sms_name', 'shop_tagline', 'shop_phone', 'shop_address', 'shop_services', 'shop_policies'];
     const changed = keys.filter(k => ((formData.get(k) as string) ?? '').trim() !== (settings[k] ?? ''));
     if (!changed.length) return;
     staffAction(async () => {
@@ -578,6 +600,7 @@ export default function App() {
   };
 
   const toggleView = () => {
+    if (policyPage) openPage(null);
     if (view === 'staff') setView('customer');
     else if (user) setView('staff');
     else setShowLogin(true);
@@ -639,7 +662,11 @@ export default function App() {
 
       <main className="flex-1 max-w-5xl mx-auto w-full px-6 py-12">
         <AnimatePresence mode="wait">
-          {view === 'customer' ? (
+          {policyPage ? (
+            <motion.div key={`page-${policyPage}`} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
+              <PolicyPageView page={policyPage} onNavigate={openPage} />
+            </motion.div>
+          ) : view === 'customer' ? (
             <motion.div
               key="customer"
               initial={{ opacity: 0, y: 20 }}
@@ -649,13 +676,18 @@ export default function App() {
             >
               {/* Left Side: Editorial Content */}
               <div className="space-y-8">
-                <h1 className="font-serif text-7xl leading-[0.9] tracking-tight">
-                  Crafted <br />
-                  <span className="italic text-black/40">Excellence.</span>
-                </h1>
+                <h1 className="font-serif text-6xl leading-[0.95] tracking-tight">{shopName}</h1>
                 <p className="text-lg text-black/60 max-w-md leading-relaxed">
-                  Book your next session with master barbers. We specialize in classic cuts, modern fades, and precision beard grooming.
+                  {settings.shop_tagline || 'Book your next appointment online.'}
                 </p>
+                {services.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-sm font-semibold uppercase tracking-wider text-black/40">Services</p>
+                    <ul className="flex flex-wrap gap-2">
+                      {services.map(s => <li key={s} className="px-3 py-1.5 rounded-full border border-black/10 text-sm font-medium">{s}</li>)}
+                    </ul>
+                  </div>
+                )}
 
                 <div className="space-y-4 pt-8">
                   <div className="flex items-center gap-4 group">
@@ -711,7 +743,9 @@ export default function App() {
                     <p className="text-sm text-black/50">
                       {lastBooking.booking.status === 'confirmed'
                         ? 'Your appointment is confirmed.'
-                        : 'Your barber will review your request and we’ll text you when it’s confirmed. You can also check under "My Booking" with this code.'}
+                        : lastBooking.booking.sms_consent
+                          ? 'Your barber will review your request and we’ll text you when it’s confirmed. You can also check under "My Booking" with this code.'
+                          : 'Your barber will review your request. Check under "My Booking" with this code to see when it’s confirmed.'}
                       {' '}You can cancel online up to {lastBooking.booking.cancel_cutoff_hours} hours before. Keep this code.
                     </p>
                     {lastBooking.booking.premium && (
@@ -806,9 +840,19 @@ export default function App() {
                         </div>
                       )}
 
+                      <label className="flex items-start gap-3 text-xs text-black/60 p-3 rounded-xl bg-black/[0.02] border border-black/5">
+                        <input type="checkbox" checked={smsConsent} onChange={e => setSmsConsent(e.target.checked)} className="mt-0.5 shrink-0" />
+                        <span>
+                          Text me about this booking. I agree to get appointment texts from {shopName} at the number above:
+                          when my booking is received, confirmed, changed or cancelled, and a reminder before it.
+                          Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help.
+                          See the {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')}.
+                        </span>
+                      </label>
+
                       <p className="text-xs text-black/40">
-                        Book at least {settings.min_lead_hours || 1} hour ahead. We'll text you when your booking is confirmed,
-                        and again before your appointment to check you're still coming.
+                        Book at least {settings.min_lead_hours || 1} hour ahead. Without texts, check your booking any time
+                        under My Booking with your booking code. By booking you agree to our {pageLink('policies', 'shop policies')}.
                       </p>
 
                       {bookingError && <p className="text-sm text-red-600">{bookingError}</p>}
@@ -902,9 +946,22 @@ export default function App() {
                         <input key={`s-${settings.shop_sms_name}`} name="shop_sms_name" maxLength={60} defaultValue={settings.shop_sms_name} placeholder="Shorter name for texts (optional)" className={inputClass} />
                         <input key={`p-${settings.shop_phone}`} name="shop_phone" type="tel" defaultValue={settings.shop_phone} placeholder="Shop phone (optional)" className={inputClass} />
                         <input key={`a-${settings.shop_address}`} name="shop_address" maxLength={200} defaultValue={settings.shop_address} placeholder="Shop address (optional)" className={inputClass} />
+                        <input key={`t-${settings.shop_tagline}`} name="shop_tagline" maxLength={160} defaultValue={settings.shop_tagline} placeholder="Tagline under the name (optional)" className={`${inputClass} md:col-span-2`} />
+                        <div className="space-y-1 md:col-span-2">
+                          <label className={labelClass}>Services, one per line</label>
+                          <textarea key={`v-${settings.shop_services}`} name="shop_services" rows={4} maxLength={2000} defaultValue={settings.shop_services} placeholder={"Men's Haircut\nBeard Trim"} className={inputClass} />
+                        </div>
+                        <div className="space-y-1 md:col-span-2">
+                          <label className={labelClass}>Shop policies</label>
+                          <textarea key={`o-${(settings.shop_policies || '').length}`} name="shop_policies" rows={10} maxLength={10000} defaultValue={settings.shop_policies} className={`${inputClass} font-mono text-xs`} />
+                          <p className="text-xs text-black/40">
+                            Starter policies to review and change. "# " starts a heading and "- " a bullet. {'{cancel_cutoff_hours}'}, {'{premium_fee}'} and {'{shop_phone}'} fill in from your settings.
+                            The {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')} pages fill in from your shop details.
+                          </p>
+                        </div>
                       </div>
                       <div className="flex items-center justify-between gap-4">
-                        <p className="text-sm text-black/40">Shown on the booking page, in emails, and at the start of every text.</p>
+                        <p className="text-sm text-black/40">Shown on the booking page and policy pages, in emails, and at the start of every text.</p>
                         <button type="submit" className="px-6 py-3 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">Save</button>
                       </div>
                     </form>
@@ -986,7 +1043,7 @@ export default function App() {
                           </div>
                           <div className="space-y-1">
                             <label className={labelClass}>Specialty</label>
-                            <input name="specialty" required placeholder="e.g. Fades & Tapers" className={`w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5`} />
+                            <input name="specialty" required list="shop-services" placeholder="e.g. Men's Haircut" className={`w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5`} />
                           </div>
                           <div className="space-y-1">
                             <label className={labelClass}>Mobile (SMS)</label>
@@ -1190,7 +1247,7 @@ export default function App() {
             <StaffLogin
               barbers={barbers}
               onClose={() => setShowLogin(false)}
-              onSignedIn={u => { setUser(u); setShowLogin(false); setView('staff'); }}
+              onSignedIn={u => { setUser(u); setShowLogin(false); if (policyPage) openPage(null); setView('staff'); }}
             />
           )}
         </AnimatePresence>
@@ -1206,7 +1263,7 @@ export default function App() {
                 </div>
                 <div className="space-y-2">
                   <label className={labelClass}>Specialty</label>
-                  <input name="specialty" required defaultValue={editingBarber.specialty} className={inputClass} />
+                  <input name="specialty" required list="shop-services" defaultValue={editingBarber.specialty} className={inputClass} />
                 </div>
                 <div className="space-y-2">
                   <label className={labelClass}>Mobile (for SMS)</label>
@@ -1293,7 +1350,13 @@ export default function App() {
             <Scissors className="w-4 h-4" />
             <span className="font-serif font-semibold">{shopName}</span>
           </div>
+          <div className="flex flex-wrap gap-4 text-sm text-black/50">
+            {pageLink('policies', 'Shop policies')}
+            {pageLink('sms-terms', 'Text message terms')}
+            {pageLink('privacy', 'Privacy policy')}
+          </div>
           <p className="text-sm text-black/40">© {new Date().getFullYear()} {shopName}. All rights reserved.</p>
+          <datalist id="shop-services">{services.map(s => <option key={s} value={s} />)}</datalist>
         </div>
       </footer>
     </div>
