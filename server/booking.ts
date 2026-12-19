@@ -22,7 +22,7 @@
 
 import crypto from "node:crypto";
 import type { Db } from "./db.ts";
-import { DEFAULT_SHOP_POLICIES, policyPages } from "./policies.ts";
+import { DEFAULT_SHOP_POLICIES, policyPages, renderPolicyHtml, type PolicyPage } from "./policies.ts";
 import { UniqueViolation } from "./db.ts";
 
 export { UniqueViolation };
@@ -79,6 +79,7 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   shop_name: "",                  // shown on the site, in emails and texts; empty = SHOP_NAME, else "Barbershop"
   shop_sms_name: "",              // shorter name to start texts with; empty = shop_name
   shop_legal_name: "",            // registered business that sends the texts, if not the shop itself (optional)
+  shop_legal_email: "",           // that business's contact email, shown on the Terms page (optional)
   shop_tagline: "",               // line under the name on the booking page (optional)
   shop_phone: "",                 // shown on the site (optional)
   shop_address: "",               // shown on the site (optional)
@@ -91,17 +92,17 @@ const PUBLIC_SETTINGS = [
   "opening_hours", "approval_mode", "cancel_cutoff_hours", "min_lead_hours",
   "approval_deadline_hours", "approval_warning_hours", "attendance_window_hours", "timezone",
   "premium_fee", "premium_start", "premium_end",
-  "shop_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_legal_name",
+  "shop_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_legal_name", "shop_legal_email",
 ];
 // Settings the admin may change from the UI.
 const EDITABLE_SETTINGS = [
   "opening_hours", "approval_mode", "admin_phone", "admin_email", "premium_fee",
-  "shop_name", "shop_sms_name", "shop_legal_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies",
+  "shop_name", "shop_sms_name", "shop_legal_name", "shop_legal_email", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies",
 ];
 // Shop details that may be left empty (then the environment's value, or the default, is used).
-const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_legal_name", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies"];
+const OPTIONAL_SETTINGS = ["shop_name", "shop_sms_name", "shop_legal_name", "shop_legal_email", "shop_tagline", "shop_phone", "shop_address", "shop_services", "shop_policies"];
 const SHOP_LIMITS: Record<string, number> = {
-  shop_name: 60, shop_sms_name: 30, shop_legal_name: 100, shop_tagline: 160, shop_phone: 30, shop_address: 200,
+  shop_name: 60, shop_sms_name: 30, shop_legal_name: 100, shop_legal_email: 254, shop_tagline: 160, shop_phone: 30, shop_address: 200,
   shop_services: 2000, shop_policies: 10000,
 };
 
@@ -308,6 +309,13 @@ export async function getPolicies(db: Db) {
   return { shop_name: values.shop_name, ready, ...policyPages(values, await setting(db, "shop_policies")) };
 }
 
+// The same pages as whole HTML documents, for /terms, /policies, /sms-terms and /privacy.
+export const POLICY_PAGES: PolicyPage[] = ["terms", "policies", "sms-terms", "privacy"];
+export async function getPolicyHtml(db: Db, page: PolicyPage): Promise<string> {
+  const p = await getPolicies(db);
+  return renderPolicyHtml(page, p.shop_name, p, p.ready);
+}
+
 export async function getAdminSettings(db: Db, user: SessionUser | null): Promise<Record<string, string>> {
   requireAdmin(user);
   return {
@@ -337,6 +345,7 @@ export async function updateSetting(db: Db, user: SessionUser | null, key: strin
   if (key === "admin_phone") v = v ? cleanPhone(v) : "";
   else if (key === "admin_email") v = cleanOptionalEmail(v) ?? "";
   else if (key === "shop_phone") v = v ? cleanPhone(v) : "";
+  else if (key === "shop_legal_email") v = cleanOptionalEmail(v) ?? "";
   else if (!v && !OPTIONAL_SETTINGS.includes(key)) throw new HttpError(400, "Value is required");
   if (key.startsWith("shop_") && v.length > SHOP_LIMITS[key]) throw new HttpError(400, "That's too long");
   if (key === "shop_services") v = v.split("\n").map(x => x.trim()).filter(Boolean).join("\n");

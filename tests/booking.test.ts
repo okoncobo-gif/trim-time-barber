@@ -638,3 +638,51 @@ test("the business that sends the texts is named in the terms and privacy policy
     delete process.env.SHOP_LEGAL_NAME;
   }
 });
+
+test("Terms page: the operator's own terms with an SMS section, linking to the shop's text terms; plain HTML", async () => {
+  const db = await setup();
+  await b.updateSetting(db, admin, "shop_name", "Most Faded Barbershop");
+  await b.updateSetting(db, admin, "shop_phone", "+1 224 360 0193");
+  let html = await b.getPolicyHtml(db, "terms");
+  assert.match(html, /<h1>Terms and Conditions<\/h1>/); // the shop runs it: no operator
+  assert.doesNotMatch(html, /Nextekhub/);
+
+  await b.updateSetting(db, admin, "shop_legal_name", "Nextekhub");
+  await b.updateSetting(db, admin, "shop_legal_email", "Hello@Nextekhub.example");
+  html = await b.getPolicyHtml(db, "terms");
+  assert.match(html, /<h1>Nextekhub Terms and Conditions<\/h1>/);
+  assert.match(html, /Nextekhub builds websites and online booking sites for businesses\./);
+  assert.match(html, /<h2>Nextekhub text messages \(SMS\)<\/h2>/);
+  assert.match(html, /Reply STOP to any text to stop getting them\. Reply HELP for help\./);
+  assert.match(html, /<a href="\/sms-terms">Text message terms<\/a>/);
+  assert.match(html, /Nextekhub: hello@nextekhub\.example\./);
+  assert.doesNotMatch(html, /\{\w+\}/);
+
+  // Every page is a full document with the shop's name, readable without JavaScript.
+  for (const page of b.POLICY_PAGES) {
+    const h = await b.getPolicyHtml(db, page);
+    assert.match(h, /^<!doctype html>/);
+    assert.match(h, /<title>[^<]+ · Most Faded Barbershop<\/title>/);
+    assert.doesNotMatch(h, /<script/);
+  }
+  assert.match(await b.getPolicyHtml(db, "sms-terms"), /These texts are sent by Nextekhub on behalf of Most Faded Barbershop\./);
+
+  // Text from settings is escaped.
+  await b.updateSetting(db, admin, "shop_policies", "# Rules\n- <b>No</b> [bad](javascript:alert(1)) links");
+  const pol = await b.getPolicyHtml(db, "policies");
+  assert.match(pol, /&lt;b&gt;No&lt;\/b&gt; \[bad\]\(javascript:alert\(1\)\) links/);
+  await expectHttp(b.updateSetting(db, admin, "shop_legal_email", "nope"), 400);
+});
+
+test("policy pages show a notice instead of a generic name until the shop's name is set", async () => {
+  const db = await setup();
+  const saved = process.env.SHOP_NAME;
+  delete process.env.SHOP_NAME;
+  try {
+    const h = await b.getPolicyHtml(db, "sms-terms");
+    assert.match(h, /isn't ready yet/);
+    assert.doesNotMatch(h, /sent by/);
+  } finally {
+    if (saved !== undefined) process.env.SHOP_NAME = saved;
+  }
+});

@@ -41,10 +41,10 @@ gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_
 If the texts are registered with Twilio under another business (for example a company that runs the site for the shop), set that business too, so the text message terms and privacy policy name it:
 
 ```bash
-gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_LEGAL_NAME=Nextekhub"
+gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_LEGAL_NAME=Nextekhub@SHOP_LEGAL_EMAIL=you@example.com"
 ```
 
-The site then has three pages to link to, for example in a texting registration: `/policies` (shop policies, a starter set to review in Settings), `/sms-terms` (text message terms) and `/privacy` (privacy policy).
+The site then has four pages to link to, for example in a texting registration: `/terms` (terms and conditions, the operator's own when SHOP_LEGAL_NAME is set), `/policies` (shop policies, a starter set to review in Settings), `/sms-terms` (text message terms) and `/privacy` (privacy policy). The server writes them out as plain HTML, so they read the same with or without JavaScript. Open one after setting the shop's details: until the name is set, they say they aren't ready.
 
 ## 1. Database: Cloud SQL for PostgreSQL (TT-001)
 
@@ -156,7 +156,7 @@ Replace `https://YOUR-ADDRESS` with the site's final address.
 
 - **Campaign description:** Nextekhub runs the online booking site for Most Faded Barbershop in Mundelein, IL, and sends its appointment texts. Customers who book online and opt in get texts about their own booking: received, confirmed, changed or cancelled, and a reminder before the appointment. Barbers get texts about new and changed bookings on their schedule. No marketing.
 - **How customers opt in:** On the online booking form at https://YOUR-ADDRESS, the customer enters their mobile number and ticks an unchecked box: "Text me about this booking. I agree to get appointment texts from Most Faded Barbershop, sent by Nextekhub, at the number above … Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help." The box links to the text message terms and privacy policy. Booking works without ticking it.
-- **Terms and conditions URL:** https://YOUR-ADDRESS/sms-terms
+- **Terms and conditions URL:** https://YOUR-ADDRESS/terms (Nextekhub's terms, with its own SMS section and a link to the shop's text message terms at /sms-terms)
 - **Privacy policy URL:** https://YOUR-ADDRESS/privacy
 - **Message frequency:** Varies, usually 2 to 5 messages per booking.
 - **Sample messages** (exactly as the app sends them, with an example barber and date; texts start with the shorter name for texts if one is set):
