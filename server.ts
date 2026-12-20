@@ -97,6 +97,13 @@ async function startServer() {
   await booking.initDb(db);
 
   app.use(express.json());
+
+  // The staff sign-in page isn't linked from customer pages; this also asks
+  // search engines not to list it. (Not a lock: the passwords are the lock.)
+  app.use((req, res, next) => {
+    if (req.path === "/staff" || req.path.startsWith("/staff/")) res.set("X-Robots-Tag", "noindex, nofollow");
+    next();
+  });
   app.use("/api", (req, res, next) => {
     if (Date.now() - lastJobRun > 60_000) void runJobs();
     next();

@@ -205,6 +205,11 @@ const PAGE_TITLES: Record<PolicyPage, string> = {
   terms: "Terms and Conditions", policies: "Shop policies", "sms-terms": "Text message terms", privacy: "Privacy policy",
 };
 
+// The same scissors mark as the logo in the booking app, so every page carries
+// the logo at the top and it always leads back to the booking page. Plain
+// SVG, no script: these pages must read the same without JavaScript.
+const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></svg>`;
+
 // A whole HTML page. `pages` comes from policyPages(); `ready` is false until the shop's name is set.
 export function renderPolicyHtml(page: PolicyPage, shopName: string, pages: ReturnType<typeof policyPages>, ready: boolean): string {
   const title = page === "terms" && pages.operator ? `${pages.operator} Terms and Conditions` : PAGE_TITLES[page];
@@ -222,7 +227,11 @@ export function renderPolicyHtml(page: PolicyPage, shopName: string, pages: Retu
 <title>${escapeHtml(title)} · ${escapeHtml(shopName)}</title>
 <style>
   body { font-family: Georgia, "Times New Roman", serif; color: #111; max-width: 720px; margin: 0 auto; padding: 32px 24px 64px; line-height: 1.6; }
-  header a { color: #111; text-decoration: none; font-weight: 600; font-size: 20px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  header .logo { display: inline-flex; align-items: center; gap: 10px; color: #111; text-decoration: none; font-weight: 600; font-size: 20px; }
+  header .mark { width: 32px; height: 32px; border-radius: 8px; background: #111; color: #fff; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  header .back { font-family: system-ui, sans-serif; font-size: 14px; color: #555; text-decoration: none; border: 1px solid #ddd; border-radius: 999px; padding: 6px 14px; }
+  header .back:hover { color: #111; border-color: #111; }
   h1 { font-size: 40px; line-height: 1.1; margin: 32px 0 16px; }
   h2 { font-size: 22px; margin: 28px 0 8px; }
   p, li { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #333; font-size: 16px; }
@@ -234,7 +243,10 @@ export function renderPolicyHtml(page: PolicyPage, shopName: string, pages: Retu
 </style>
 </head>
 <body>
-<header><a href="/">${escapeHtml(shopName)}</a></header>
+<header>
+<a class="logo" href="/" title="${escapeHtml(shopName)} home"><span class="mark">${LOGO_SVG}</span><span>${escapeHtml(shopName)}</span></a>
+<a class="back" href="/">&larr; Back to booking</a>
+</header>
 <main>
 <h1>${escapeHtml(title)}</h1>
 ${body}

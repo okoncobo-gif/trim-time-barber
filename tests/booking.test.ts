@@ -299,7 +299,7 @@ test("password reset by email: admin and barbers, one-time links, old sessions s
   await b.requestPasswordReset(db, { email: "OWNER@example.com" }, mailer, NOW);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "owner@example.com");
-  assert.match(sent[0].text, /https:\/\/trimtime\.example\/\?reset=/);
+  assert.match(sent[0].text, /https:\/\/trimtime\.example\/staff\?reset=/);
   const adminToken = linkToken();
   await expectHttp(b.resetPassword(db, { token: adminToken, password: "short" }, NOW), 400);
   assert.deepEqual(await b.resetPassword(db, { token: adminToken, password: "new-admin-pass" }, NOW),
@@ -664,6 +664,9 @@ test("Terms page: the operator's own terms with an SMS section, linking to the s
     assert.match(h, /^<!doctype html>/);
     assert.match(h, /<title>[^<]+ · Most Faded Barbershop<\/title>/);
     assert.doesNotMatch(h, /<script/);
+    // The logo at the top leads home, with a back link beside it.
+    assert.match(h, /<header>\s*<a class="logo" href="\/"[^>]*><span class="mark"><svg/);
+    assert.match(h, /<a class="back" href="\/">&larr; Back to booking<\/a>/);
   }
   assert.match(await b.getPolicyHtml(db, "sms-terms"), /These texts are sent by Nextekhub on behalf of Most Faded Barbershop\./);
 
