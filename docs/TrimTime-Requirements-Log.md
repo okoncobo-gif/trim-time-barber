@@ -67,7 +67,7 @@ Admin password is still `admin` by owner decision. Hardening is deferred (TT-019
 - **TT-001:** bookings are stored inside the container and reset on every deploy. Move to Cloud SQL or Firestore.
 - **TT-027 / TT-029:** Twilio account and US SMS registration.
 - **TT-028:** a Cloud Scheduler job so warnings and reminders fire with no site traffic.
-- **TT-019:** stronger admin login.
+- **TT-019:** stronger admin login. Staff sign-in moved to /staff and hidden from customers (Dec 2026); sign-in limits and two-step sign-in still to decide.
 
 ## Change history
 | Date | Change | PR |
@@ -76,3 +76,4 @@ Admin password is still `admin` by owner decision. Hardening is deferred (TT-019
 | 2026-11-07 | Booking code + My Booking; cancel ≥2h; 1h lead time; approval mode; barber and admin roles; reassign; API access control | #2 |
 | 2026-11-07 | Attendance confirmation; SMS; barber required; barber reschedule/move; auto-approve 1h before + 3h warnings | #3 |
 | 2026-11-07 | Barber availability (hours, booking window, time off); open-slot booking; no double-booking; premium requests; text-your-barber reminder | #4 (in review) |
+| 2026-12-20 | Logo and "Back to booking" on the policy pages; addresses for My Booking (/my-booking) and staff (/staff) so Back works; Staff Login link removed from customer pages, staff sign in at /staff (noindex); reset links open /staff | (this PR) |

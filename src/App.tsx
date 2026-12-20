@@ -279,11 +279,28 @@ function ResetPassword({ token, onClose, onDone }: { token: string; onClose: () 
   );
 }
 
+// ------------------------------------------------------------------ pages (addresses)
+
+// Each screen has its own address, so the browser's and phone's Back button
+// return to the previous screen instead of leaving the site:
+//   /            booking page
+//   /my-booking  check, confirm or cancel a booking
+//   /staff       staff sign-in and dashboard. Not linked from customer pages;
+//                staff open it directly (bookmark it). Sent with "noindex".
+type Route = 'home' | 'my-booking' | 'staff';
+const routeOf = (path: string): Route =>
+  path === '/my-booking' ? 'my-booking'
+  : path === '/staff' || path.startsWith('/staff/') ? 'staff'
+  : 'home';
+
 // ------------------------------------------------------------------ app
 
 export default function App() {
-  const [view, setView] = useState<'customer' | 'staff'>('customer');
+  const [path, setPath] = useState(() => window.location.pathname);
+  const route = routeOf(path);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const view: 'customer' | 'staff' = route === 'staff' && user ? 'staff' : 'customer';
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [barbers, setBarbers] = useState<Barber[]>([]);
   const [loading, setLoading] = useState(false);
@@ -301,10 +318,9 @@ export default function App() {
   const [daysLoading, setDaysLoading] = useState(false);
   const [bookingError, setBookingError] = useState('');
   const [lastBooking, setLastBooking] = useState<{ booking: CustomerBooking; phone: string } | null>(null);
-  const [myBooking, setMyBooking] = useState<{ ref: string; phone: string } | null | false>(false); // false = closed
+  const [myBookingInitial, setMyBookingInitial] = useState<{ ref: string; phone: string } | null>(null);
 
   // staff
-  const [showLogin, setShowLogin] = useState(false);
   const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
   const [editingBarber, setEditingBarber] = useState<Barber | null>(null);
@@ -334,8 +350,27 @@ export default function App() {
     fetchSettings();
     fetchBarbers();
     // Restore a staff session from this browser tab, if any.
-    appointmentService.me().then(setUser).catch(() => appointmentService.logout());
+    appointmentService.me().then(setUser).catch(() => appointmentService.logout()).finally(() => setSessionChecked(true));
+    // Back and Forward buttons.
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
   }, []);
+
+  // Go to another screen, as a new step in the browser's history.
+  const navigate = (to: string) => {
+    if (to === window.location.pathname) return;
+    window.history.pushState({ trimtime: true }, '', to);
+    setPath(to);
+    window.scrollTo(0, 0);
+  };
+  // Back to the previous screen of this site, or to the booking page when the
+  // screen was opened directly (a bookmark or a link from a text).
+  const goBack = () => {
+    if (window.history.state?.trimtime) { window.history.back(); return; }
+    window.history.replaceState(null, '', '/');
+    setPath('/');
+  };
 
   // Open slots for the chosen barber and date.
   const loadSlots = () => {
@@ -403,10 +438,10 @@ export default function App() {
     try { setAppointments(await appointmentService.getAll()); } catch (e) { handleStaffError(e); } finally { setLoading(false); }
   };
 
-  // Session expired or barber removed: back to the customer view.
+  // Session expired or barber removed: the staff sign-in shows again.
   const handleStaffError = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) {
-      signOut();
+      endSession();
       alert('Your session has ended. Please sign in again.');
     } else {
       alert(errorMessage(e));
@@ -424,12 +459,15 @@ export default function App() {
     }
   };
 
-  const signOut = () => {
+  const endSession = () => {
     appointmentService.logout();
     setUser(null);
     setAppointments([]);
-    setView('customer');
     fetchBarbers();
+  };
+  const signOut = () => {
+    endSession();
+    navigate('/');
   };
 
   // ---------------------------------------------------------------- customer actions
@@ -591,15 +629,14 @@ export default function App() {
 
   // The logo goes back to the booking page from anywhere, signed in or not.
   const goHome = () => {
-    setView('customer');
     setLastBooking(null);
+    navigate('/');
     window.scrollTo(0, 0);
   };
 
-  const toggleView = () => {
-    if (view === 'staff') setView('customer');
-    else if (user) setView('staff');
-    else setShowLogin(true);
+  const openMyBooking = (initial: { ref: string; phone: string } | null) => {
+    setMyBookingInitial(initial);
+    navigate('/my-booking');
   };
 
   // TT-036: Book stays off until barber, day and time are chosen (and the premium fee accepted).
@@ -638,20 +675,23 @@ export default function App() {
 
           <div className="flex items-center gap-2">
             {view === 'customer' && (
-              <button onClick={() => setMyBooking(null)} className="flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-full hover:bg-black/5 transition-colors">
+              <button onClick={() => openMyBooking(null)} className="flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-full hover:bg-black/5 transition-colors">
                 <Ticket className="w-4 h-4" /> My Booking
               </button>
             )}
-            <button
-              onClick={toggleView}
-              className="flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-full border border-black/10 hover:bg-black hover:text-white transition-colors"
-            >
-              {view === 'customer' ? (
-                <><Settings className="w-4 h-4" /> {user ? 'Dashboard' : 'Staff Login'}</>
-              ) : (
-                <><User className="w-4 h-4" /> Customer View</>
-              )}
-            </button>
+            {/* Staff sign in at /staff; customers never see a link to it. */}
+            {user && (
+              <button
+                onClick={() => navigate(view === 'staff' ? '/' : '/staff')}
+                className="flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-full border border-black/10 hover:bg-black hover:text-white transition-colors"
+              >
+                {view === 'customer' ? (
+                  <><Settings className="w-4 h-4" /> Dashboard</>
+                ) : (
+                  <><User className="w-4 h-4" /> Booking page</>
+                )}
+              </button>
+            )}
             {user && (
               <button onClick={signOut} title={`Sign out ${user.name}`} className="p-2 rounded-full hover:bg-black/5 text-black/50 hover:text-black transition-colors">
                 <LogOut className="w-4 h-4" />
@@ -752,7 +792,7 @@ export default function App() {
                       <p className="text-sm text-black/60">Your barber: {lastBooking.booking.barber_name}, <a className="underline" href={`sms:${lastBooking.booking.barber_phone}`}>{lastBooking.booking.barber_phone}</a></p>
                     )}
                     <div className="flex gap-3">
-                      <button onClick={() => setMyBooking({ ref: lastBooking.booking.ref, phone: lastBooking.phone })} className="flex-1 py-4 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">
+                      <button onClick={() => openMyBooking({ ref: lastBooking.booking.ref, phone: lastBooking.phone })} className="flex-1 py-4 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">
                         View booking
                       </button>
                       <button onClick={() => setLastBooking(null)} className="flex-1 bg-black text-white py-4 rounded-xl font-semibold hover:bg-black/90 transition-all">
@@ -1234,7 +1274,7 @@ export default function App() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {myBooking !== false && <MyBooking initial={myBooking} onClose={() => setMyBooking(false)} />}
+          {route === 'my-booking' && <MyBooking initial={myBookingInitial} onClose={goBack} />}
         </AnimatePresence>
 
         <AnimatePresence>
@@ -1242,17 +1282,17 @@ export default function App() {
             <ResetPassword
               token={resetToken}
               onClose={() => { setResetToken(null); window.history.replaceState(null, '', window.location.pathname); }}
-              onDone={() => { setResetToken(null); window.history.replaceState(null, '', window.location.pathname); setShowLogin(true); }}
+              onDone={() => { setResetToken(null); window.history.replaceState(null, '', '/staff'); setPath('/staff'); }}
             />
           )}
         </AnimatePresence>
 
         <AnimatePresence>
-          {showLogin && (
+          {route === 'staff' && sessionChecked && !user && !resetToken && (
             <StaffLogin
               barbers={barbers}
-              onClose={() => setShowLogin(false)}
-              onSignedIn={u => { setUser(u); setShowLogin(false); setView('staff'); }}
+              onClose={goBack}
+              onSignedIn={setUser}
             />
           )}
         </AnimatePresence>

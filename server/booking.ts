@@ -648,7 +648,7 @@ export async function requestPasswordReset(db: Db, body: any, sendEmail: EmailSe
       console.error("Password reset: PUBLIC_URL is not set, so no reset link can be emailed.");
       continue;
     }
-    const link = `${publicUrl()}/?reset=${token}`;
+    const link = `${publicUrl()}/staff?reset=${token}`;
     const who = t.role === "admin" ? "the admin account" : `${t.name}'s barber account`;
     const shop = await shopName(db);
     const subject = `${shop}: reset your password`;
