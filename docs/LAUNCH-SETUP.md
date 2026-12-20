@@ -33,15 +33,15 @@ Bookings made on the current version are stored inside the container and are los
 The shop's name, tagline, phone, address and services come from these settings on the Cloud Run service. The admin can change any of them later in Settings → Shop details, which then takes priority. Another shop runs the same code with its own values.
 
 ```bash
-gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_NAME=Most Faded Barbershop@SHOP_TAGLINE=Your one stop barbershop for everything you need to look great.@SHOP_PHONE=+1 224 360 0193@SHOP_ADDRESS=549 N Lake St, Mundelein, IL 60060@SHOP_SERVICES=Men's Haircut;Beard Trim;Head Shave;Hot Towel Shave"
+gcloud run services update $SERVICE --region=$REGION --update-env-vars="^|^SHOP_NAME=Most Faded Barbershop|SHOP_TAGLINE=Your one stop barbershop for everything you need to look great.|SHOP_PHONE=+1 224 360 0193|SHOP_ADDRESS=549 N Lake St, Mundelein, IL 60060|SHOP_SERVICES=Men's Haircut;Beard Trim;Head Shave;Hot Towel Shave"
 ```
 
-(`^@^` tells gcloud the values are separated by `@`, because they contain commas.)
+(`^|^` tells gcloud the values are separated by `|`, because they contain commas, and an email address contains `@`.)
 
 If the texts are registered with Twilio under another business (for example a company that runs the site for the shop), set that business too, so the text message terms and privacy policy name it:
 
 ```bash
-gcloud run services update $SERVICE --region=$REGION --update-env-vars="^@^SHOP_LEGAL_NAME=Nextekhub@SHOP_LEGAL_EMAIL=you@example.com"
+gcloud run services update $SERVICE --region=$REGION --update-env-vars="^|^SHOP_LEGAL_NAME=Nextekhub|SHOP_LEGAL_EMAIL=you@example.com"
 ```
 
 The site then has four pages to link to, for example in a texting registration: `/terms` (terms and conditions, the operator's own when SHOP_LEGAL_NAME is set), `/policies` (shop policies, a starter set to review in Settings), `/sms-terms` (text message terms) and `/privacy` (privacy policy). The server writes them out as plain HTML, so they read the same with or without JavaScript. Open one after setting the shop's details: until the name is set, they say they aren't ready.
@@ -119,7 +119,7 @@ printf '%s' 'PASTE_THE_RESEND_KEY' | gcloud secrets create trimtime-resend-key -
 gcloud secrets add-iam-policy-binding trimtime-resend-key --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor
 gcloud run services update $SERVICE --region=$REGION \
   --update-secrets=RESEND_API_KEY=trimtime-resend-key:latest \
-  --update-env-vars="EMAIL_FROM=TrimTime <no-reply@yourdomain.com>,PUBLIC_URL=$URL"
+  --update-env-vars="EMAIL_FROM=Most Faded Barbershop <no-reply@yourdomain.com>,PUBLIC_URL=$URL"
 ```
 
 Use your own domain for `PUBLIC_URL` instead of `$URL` if the shop has one pointing at the app.
