@@ -106,9 +106,12 @@ const SHOP_LIMITS: Record<string, number> = {
   shop_services: 2000, shop_policies: 10000,
 };
 
-// Until the admin sets a password with a reset link, the admin signs in with
-// ADMIN_PASSWORD (Cloud Run setting) or, if that isn't set, "admin" (TT-019).
+// Until the admin sets a password (in Settings, or with ADMIN_PASSWORD_HASH
+// below), the admin signs in with ADMIN_PASSWORD (Cloud Run setting) or, if
+// that isn't set, "admin" (TT-019).
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin";
+// A stored password looks like "<32 hex salt>:<64 hex scrypt hash>".
+const PASSWORD_HASH_FORMAT = /^[0-9a-f]{32}:[0-9a-f]{64}$/;
 const SESSION_HOURS = 12;
 const RESET_LINK_MINUTES = 60;
 const RESETS_PER_HOUR = 3;
@@ -214,6 +217,7 @@ export async function initDb(db: Db) {
   }
   await db.run("INSERT INTO settings (key, value) VALUES ('session_secret', ?) ON CONFLICT (key) DO NOTHING",
     crypto.randomBytes(32).toString("hex"));
+  await applyAdminPasswordHash(db, process.env.ADMIN_PASSWORD_HASH);
 
   // Sample barbers are added only for development and tests (SEED_SAMPLE_BARBERS=1).
   // A real shop starts with none, and the samples earlier versions added are
@@ -235,6 +239,26 @@ export async function initDb(db: Db) {
     }
   }
   db.settingsCache = undefined;
+}
+
+// Setting or resetting the admin password from Google Cloud, without email:
+// ADMIN_PASSWORD_HASH holds a hash (never the password itself) made in Cloud
+// Shell (docs/LAUNCH-SETUP.md, "Admin password"). When the app starts with a
+// value it hasn't used before, that becomes the admin password and every
+// admin session is signed out. The same value isn't applied twice, so a later
+// change in Settings stays in place across restarts and deploys.
+export async function applyAdminPasswordHash(db: Db, value: string | undefined) {
+  const hash = value?.trim();
+  if (!hash) return;
+  if (!PASSWORD_HASH_FORMAT.test(hash)) {
+    console.error("ADMIN_PASSWORD_HASH doesn't look like a password hash, so it was ignored. Make it again with the command in docs/LAUNCH-SETUP.md.");
+    return;
+  }
+  db.settingsCache = undefined;
+  if ((await setting(db, "admin_password_hash_applied")) === hash) return;
+  await saveSetting(db, "admin_password_hash", hash);
+  await saveSetting(db, "admin_password_hash_applied", hash);
+  console.log("Admin password: set from ADMIN_PASSWORD_HASH. Admin sessions made with the old password are signed out.");
 }
 
 const SAMPLE_BARBERS = [["Marcus", "Fades & Tapers"], ["Devon", "Classic Cuts"], ["Jay", "Beard Grooming"]];
@@ -559,16 +583,31 @@ async function sign(db: Db, payload: string): Promise<string> {
   return crypto.createHmac("sha256", await setting(db, "session_secret")).update(payload).digest("base64url");
 }
 
+async function isAdminPassword(db: Db, password: string): Promise<boolean> {
+  const stored = await setting(db, "admin_password_hash");
+  return stored ? checkPassword(password, stored) : sameText(password, ADMIN_PASSWORD);
+}
+
+// The signed-in admin changes the admin password (Settings). Every other admin
+// session is signed out; this one gets a new token so it stays signed in.
+export async function changeAdminPassword(db: Db, user: SessionUser | null, body: any, now = Date.now()) {
+  requireAdmin(user);
+  const current = typeof body?.current_password === "string" ? body.current_password : "";
+  if (!(await isAdminPassword(db, current))) throw new HttpError(400, "The current password isn't right");
+  const password = cleanNewPassword(body?.new_password);
+  if (password === current) throw new HttpError(400, "Choose a password different from the current one");
+  await saveSetting(db, "admin_password_hash", hashPassword(password));
+  return login(db, { role: "admin", password }, now);
+}
+
 export async function login(db: Db, body: any, now = Date.now()): Promise<{ token: string; user: SessionUser }> {
   const password = typeof body?.password === "string" ? body.password : "";
   let user: SessionUser;
   let pwv: string;
   if (body?.role === "admin") {
-    const stored = await setting(db, "admin_password_hash");
-    const ok = stored ? checkPassword(password, stored) : sameText(password, ADMIN_PASSWORD);
-    if (!ok) throw new HttpError(401, "Incorrect password");
+    if (!(await isAdminPassword(db, password))) throw new HttpError(401, "Incorrect password");
     user = { role: "admin", barber_id: null, name: "Admin" };
-    pwv = passwordVersion(stored);
+    pwv = passwordVersion(await setting(db, "admin_password_hash"));
   } else if (body?.role === "barber") {
     const barber = await barberOf(db, Number(body.barber_id));
     if (!barber || !checkPassword(password, barber.password_hash)) {
@@ -623,6 +662,10 @@ const tokenHash = (token: string) => crypto.createHash("sha256").update(token).d
 // The answer is the same whether or not the email is known, so the form can't
 // be used to find out who works at the shop.
 export async function requestPasswordReset(db: Db, body: any, sendEmail: EmailSender | null, now = Date.now()) {
+  // Until an email service is set up, there's no self-service reset: the admin
+  // sets a barber's new password in Manage Barbers, and the admin password is
+  // reset from Google Cloud (ADMIN_PASSWORD_HASH).
+  if (!sendEmail) throw new HttpError(400, "Password reset by email isn't set up yet. Please ask the shop admin to reset your password.");
   const email = cleanOptionalEmail(body?.email);
   if (!email) throw new HttpError(400, "Enter your email address");
 
@@ -655,12 +698,6 @@ export async function requestPasswordReset(db: Db, body: any, sendEmail: EmailSe
     const text = `Someone asked to reset the password for ${who} at ${shop}.\n\n` +
       `Open this link within ${RESET_LINK_MINUTES} minutes to choose a new password:\n${link}\n\n` +
       `If you didn't ask for this, you can ignore this email. Your password stays the same.`;
-    if (!sendEmail) {
-      // No email service configured yet: the link only goes to the server log,
-      // which only people with access to the Google Cloud project can read.
-      console.warn(`Password reset: email isn't set up, so the link for ${who} was not sent. Link: ${link}`);
-      continue;
-    }
     try {
       await sendEmail(email, subject, text);
     } catch (err) {

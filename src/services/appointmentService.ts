@@ -42,6 +42,12 @@ export const appointmentService = {
     return result.user;
   },
   me: () => api<SessionUser>('GET', '/api/auth/me'),
+  // Admin changes the admin password; the answer carries a new token for this session.
+  async changeAdminPassword(current_password: string, new_password: string) {
+    const result = await api<{ token: string; user: SessionUser }>('POST', '/api/auth/password', { current_password, new_password });
+    setToken(result.token);
+    return result.user;
+  },
   forgotPassword: (email: string) => api<{ success: boolean; message: string }>('POST', '/api/auth/forgot', { email }),
   resetPassword: (token: string, password: string) =>
     api<{ success: boolean; role: 'admin' | 'barber'; barber_id: number | null }>('POST', '/api/auth/reset', { token, password }),

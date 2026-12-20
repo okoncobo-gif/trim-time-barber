@@ -126,11 +126,7 @@ Use your own domain for `PUBLIC_URL` instead of `$URL` if the shop has one point
 
 3. In the app, sign in as admin, open Settings, and save **Admin email**. Add each barber's email in **Manage Barbers**.
 
-Until email is set up, "Forgot password?" still works, but the link is only written to the app's log, which only people in the Google Cloud project can read:
-
-```bash
-gcloud logging read 'resource.labels.service_name="trim-time-barber" AND textPayload:"Password reset"' --limit=5 --format='value(textPayload)'
-```
+Until email is set up, the sign-in screen has no "Forgot password?". Barbers ask the admin, who sets a new password for them in **Manage Barbers** (the pencil on the barber, then **Reset login password**). That signs the barber out everywhere. The admin password is set or reset from Google Cloud, as in "Admin password" below.
 
 ## 4. Texts: Twilio
 
@@ -169,8 +165,38 @@ Replace `https://YOUR-ADDRESS` with the site's final address.
 
 ## 5. Before going public
 
-- **Admin password.** The admin still signs in with `admin` until a new one is set. Once email works (step 3), use "Forgot password?" with the admin email to choose a real password. That replaces `admin` for good and signs out every old admin session. Alternatively, set `ADMIN_PASSWORD` on the service.
-- **Barber logins.** Give each barber a password in Manage Barbers, and an email so they can reset it themselves.
+- **Admin password.** The admin signs in with `admin` until a new one is set. Set it with the steps in "Admin password" below.
+- **Barber logins.** Give each barber a password in Manage Barbers. If they forget it, set a new one for them there.
+
+## Admin password
+
+Two ways, both ending with the old password no longer working and every other admin session signed out:
+
+- **In the app:** sign in as admin, open Settings, and use **Change admin password**.
+- **From Google Cloud,** to set the first real password, or when nobody can sign in as admin. Your password stays in Cloud Shell: only a one-way hash of it reaches Google Cloud, and nothing you type is saved in Cloud Shell's command history.
+
+Paste this block in Cloud Shell. It asks for the new password twice, without showing it:
+
+```bash
+read -rsp "New admin password: " P1; echo
+read -rsp "Type it again: " P2; echo
+HASH=""
+if [ "$P1" != "$P2" ]; then echo "The two didn't match. Run this block again."
+elif [ ${#P1} -lt 12 ]; then echo "Use at least 12 characters. Run this block again."
+else HASH=$(P="$P1" node -e 'const c=require("crypto"),s=c.randomBytes(16).toString("hex");console.log(s+":"+c.scryptSync(process.env.P,s,32).toString("hex"))'); echo "Hash ready."; fi
+unset P1 P2
+```
+
+When it says `Hash ready.`, send the hash to the service. This makes a new revision of the service:
+
+```bash
+[ -n "$HASH" ] && gcloud run services update trim-time-barber --region=us-central1 --update-env-vars="ADMIN_PASSWORD_HASH=$HASH"
+unset HASH
+```
+
+Then sign in at `/staff` as Admin with the new password. The app's log shows `Admin password: set from ADMIN_PASSWORD_HASH.` once.
+
+`ADMIN_PASSWORD_HASH` can stay on the service. The app uses each value once, so a later change in Settings isn't undone by a restart or deploy. To reset the password again, run both blocks again: a new hash is a new value. A value that isn't a hash (for example the password pasted by mistake) is ignored and logged as an error, and if that happens, remove it with `gcloud run services update trim-time-barber --region=us-central1 --remove-env-vars=ADMIN_PASSWORD_HASH`.
 - **Admin mobile.** Save it in Settings so approval warnings reach you.
 
 ## What each setting does
@@ -179,8 +205,9 @@ Replace `https://YOUR-ADDRESS` with the site's final address.
 | --- | --- | --- |
 | `DATABASE_URL` | secret | Bookings are kept in the container and lost on every deploy |
 | `JOB_TOKEN` | secret | Reminders and auto-approval run only when someone uses the app |
-| `RESEND_API_KEY`, `EMAIL_FROM` | secret, variable | Reset links only go to the app's log |
+| `RESEND_API_KEY`, `EMAIL_FROM` | secret, variable | No "Forgot password?": the admin resets barbers' passwords, and the admin password is reset from Google Cloud |
 | `PUBLIC_URL` | variable | Reset links can't be emailed; texts leave out the web address |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | variable, secret, variable | Texts are logged in the dashboard but not sent |
-| `ADMIN_PASSWORD` | variable (optional) | Admin password is `admin` until reset by email |
+| `ADMIN_PASSWORD_HASH` | variable (optional) | Admin password is `admin` until changed in Settings or set this way ("Admin password") |
+| `ADMIN_PASSWORD` | variable (optional, older) | Plain-text admin password used until one is set in the app; prefer `ADMIN_PASSWORD_HASH` |
 | `DB_POOL_SIZE` | variable (optional) | 5 database connections per app instance |
