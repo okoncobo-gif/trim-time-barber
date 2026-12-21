@@ -820,6 +820,12 @@ export default function App() {
                         </div>
                       </div>
 
+                      {barbers.length === 0 && (
+                        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                          Online booking isn't open yet because no barbers are taking bookings.
+                          {settings.shop_phone ? <> Please call the shop at <a className="underline" href={`tel:${settings.shop_phone}`}>{settings.shop_phone}</a>.</> : ' Please call the shop.'}
+                        </div>
+                      )}
                       {barbers.length > 0 && (
                         <div className="space-y-2">
                           <label className={labelClass}>Select Barber</label>
