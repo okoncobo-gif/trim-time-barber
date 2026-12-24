@@ -1,5 +1,7 @@
 # TrimTime launch setup
 
+**Status 2026-12-24: MVP live.** Done: shop details (step 0), database (step 1, Dec 13), scheduled job (step 2, JOB_TOKEN set by Dec 20), Twilio keys and A2P registration (step 4, Dec 20), admin password (step 5, Dec 24). Not done, post-MVP: email (step 3, waits for the shop domain, planned with Brevo) and the shop-named web address. The follow-up list is in [TrimTime-Requirements-Log.md](TrimTime-Requirements-Log.md#post-mvp-follow-ups).
+
 These are the steps that need your Google Cloud, Twilio and email accounts. The code is ready for each one. Until a step is done, the app keeps working the way it does today.
 
 Commands assume Google Cloud project `project-2612a473-2c2c-4c6b-860`, service `trim-time-barber`, region `us-central1`. Run them in Cloud Shell (console.cloud.google.com, the `>_` button at the top), which is already signed in.
@@ -108,6 +110,8 @@ gcloud scheduler jobs describe trimtime-jobs --location=$REGION --format='value(
 ```
 
 ## 3. Email: password reset links
+
+Post-MVP (TT-042). The plan is Brevo on the shop's own domain once it exists (TT-041). The steps below are for Resend, which the code supports today; Brevo needs a code change first.
 
 The app sends reset links through Resend. Its free plan covers 3,000 emails a month and 100 a day, far more than a shop's password resets. Resend has you verify a domain you own (it gives you DNS records to add) so mail isn't marked as spam.
 

@@ -1,6 +1,8 @@
 # TrimTime — Requirements & Decisions Log
 
-Working notes for the BRD. Ticket IDs refer to `TrimTime-Tracker.xlsx`. Last updated 2026-11-07.
+Working notes for the BRD. Ticket IDs refer to `TrimTime-Tracker.xlsx`. Last updated 2026-12-24.
+
+**Status: MVP live since 2026-12-24** for Most Faded Barbershop, on the Cloud Run address (a shop-named address is post-MVP). The owner's test booking worked end to end that day: the barber got the new booking text and the customer got the "pending barber confirmation" text. What shipped is in the change history below; what comes next is under Post-MVP follow-ups.
 
 ## Product
 Online booking for a barbershop: customers book a barber and time slot; barbers approve and manage their own bookings; the admin manages the whole shop.
@@ -72,11 +74,28 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 - **Q14:** what to do with bookings that clash with time off.
 - **Q15:** take the premium fee online?
 
-## Known gaps before launch
-- **TT-001:** bookings are stored inside the container and reset on every deploy. Move to Cloud SQL or Firestore.
-- **TT-027 / TT-029:** Twilio account and US SMS registration.
-- **TT-028:** a Cloud Scheduler job so warnings and reminders fire with no site traffic.
-- **TT-019:** stronger admin login. Staff sign-in moved to /staff and hidden from customers, and the default admin password replaced (Dec 2026). Sign-in limits, email code and Google sign-in are parked post-MVP.
+## Launch checklist (MVP, 2026-12-24)
+| Item | Status |
+|---|---|
+| Saved bookings in Cloud SQL PostgreSQL (TT-001) | Done 2026-12-13 (PR #5) |
+| Scheduled job for reminders and auto-approval (TT-028) | Set up; JOB_TOKEN on Cloud Run (checked 2026-12-20) |
+| Twilio keys on Cloud Run (TT-027) | Done 2026-12-20 |
+| US SMS registration, A2P 10DLC (TT-029) | Approved 2026-12-20 |
+| Shop details and policy pages (/terms, /sms-terms, /privacy) | Done 2026-12-19 (PR #6 to #8) |
+| Default admin password replaced (TT-036) | Done 2026-12-24 |
+| End-to-end test booking with texts | Passed 2026-12-24 |
+| Shop-named web address (TT-041) | On hold; launched on the Cloud Run address |
+
+## Post-MVP follow-ups
+Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime post-MVP backlog".
+
+- **TT-041 Shop-named web address:** on hold. Comes before email, so mail goes out from the shop's domain.
+- **TT-042 Email and self-service password reset:** Brevo on the shop domain (free plan, 300 emails a day). Until then the admin resets barber passwords by hand. The app sends through Resend today, so Brevo needs a code change.
+- **TT-019 Staff sign-in hardening:** three options, in order: lock sign-in after wrong passwords and require longer passwords; add an email code at sign-in; Google account gate. Parked by the owner 2026-12-20.
+- **TT-043 Pick a service first:** customers choose the service, then see only barbers who offer it (barbers with All services always show). Bookings would record the service.
+- **TT-044 Loading flash:** the booking page briefly shows "Online booking isn't open yet" before the barber list loads.
+- **TT-045 Two-way calendar sync with iCloud:** only if wanted. Bigger build than today's one-way link (TT-040).
+- **Open questions Q10 to Q15:** premium window, booking window, premium on days off, premium fee, time-off clashes, paying online.
 
 ## Change history
 | Date | Change | PR |
@@ -84,11 +103,17 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 | 2026-11-07 | Auto-deploy from GitHub to Cloud Run | #1 |
 | 2026-11-07 | Booking code + My Booking; cancel ≥2h; 1h lead time; approval mode; barber and admin roles; reassign; API access control | #2 |
 | 2026-11-07 | Attendance confirmation; SMS; barber required; barber reschedule/move; auto-approve 1h before + 3h warnings | #3 |
-| 2026-11-07 | Barber availability (hours, booking window, time off); open-slot booking; no double-booking; premium requests; text-your-barber reminder | #4 (in review) |
+| 2026-11-07 | Barber availability (hours, booking window, time off); open-slot booking; no double-booking; premium requests; text-your-barber reminder | #4 |
+| 2026-12-14 | Release: bookings saved in Cloud SQL PostgreSQL; calendar shows only days with open times; premium on Sundays for opted-in barbers; moved confirmed bookings stay confirmed; password reset by email once email is set up; checks run on every PR | #5 |
+| 2026-12-19 | Most Faded Barbershop shop settings, policy pages and texting consent; texts name Nextekhub as the sender; Nextekhub terms page with its own SMS section; policy pages served as plain HTML | #6, #7, #8 |
+| 2026-12-20 | Launch steps: fixed the shop details command for values with an email address | #9 |
 | 2026-12-20 | Logo and "Back to booking" on the policy pages; addresses for My Booking (/my-booking) and staff (/staff) so Back works; Staff Login link removed from customer pages, staff sign in at /staff (noindex); reset links open /staff | #10 |
 | 2026-12-20 | Admin password: change it in Settings, or set or reset it from Google Cloud with a hash (ADMIN_PASSWORD_HASH). No "Forgot password?" until email is set up (post-MVP); the admin resets barber passwords; reset links no longer written to the log | #11 |
-| 2026-12-24 | Default admin password replaced by the owner from Cloud Shell (ADMIN_PASSWORD_HASH). Guide for changing and resetting admin and barber passwords: docs/ADMIN-PASSWORD.md | (this PR) |
+| 2026-12-24 | Booking page says online booking isn't open yet when no barbers are set up, with the shop phone | #12 |
+| 2026-12-24 | Default admin password replaced by the owner from Cloud Shell (ADMIN_PASSWORD_HASH). Guide for changing and resetting admin and barber passwords: docs/ADMIN-PASSWORD.md | #13 |
 | 2026-12-24 | Clear **Sign out** button on the staff pages; signing out ends the session on the server; staff data isn't cached by the browser | #15 |
-| 2026-12-24 | Barbers can have several specialties: tick any of the shop's services, add others, or choose "All services" (covers services added later). Barbers saved with one specialty keep it, no data change needed | (this PR) |
+| 2026-12-24 | Barbers can have several specialties: tick any of the shop's services, add others, or choose "All services" (covers services added later). Barbers saved with one specialty keep it, no data change needed | #14 |
+| 2026-12-24 | Fix: the booking page went blank after choosing a barber | #16 |
 | 2026-12-24 | Barber calendar link: each barber's bookings in Apple Calendar (or Google, Outlook) through a private subscription link on their staff page, with setup steps; cancelled bookings drop off; barber or admin can make a new link | #17 |
 | 2026-12-24 | Text opt-in on the booking form is easier to see: its own "Get text updates (optional)" panel with a larger box, green when on. One reminder before booking without texts. Consent wording, links and the unchecked default are unchanged | #18 |
+| 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | this PR |
