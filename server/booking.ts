@@ -193,6 +193,7 @@ export async function initDb(db: Db) {
   await addColumnIfMissing(db, "barbers", "schedule", "TEXT");                  // JSON WeeklySchedule; NULL = default
   await addColumnIfMissing(db, "barbers", "max_days_ahead", "INTEGER");         // NULL = default (30)
   await addColumnIfMissing(db, "barbers", "accepts_premium", "INTEGER DEFAULT 0");
+  await addColumnIfMissing(db, "barbers", "calendar_token", "TEXT");            // secret in the barber's calendar link; NULL = none yet
   await addColumnIfMissing(db, "appointments", "ref", "TEXT");
   await addColumnIfMissing(db, "appointments", "cancelled_by", "TEXT");
   await addColumnIfMissing(db, "appointments", "approved_by", "TEXT");          // 'barber' | 'admin' | 'auto' | 'deadline'
@@ -210,6 +211,7 @@ export async function initDb(db: Db) {
     await db.run("UPDATE appointments SET ref = ? WHERE id = ?", await newRef(db), row.id);
   }
   await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_ref ON appointments(ref)");
+  await db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_barbers_calendar_token ON barbers(calendar_token)");
   // TT-004: one active booking per barber per slot, enforced by the database
   // so two people booking at the same moment can't both get the slot.
   try {
@@ -1386,4 +1388,132 @@ export async function deleteBarber(db: Db, user: SessionUser | null, id: number,
   await db.run("DELETE FROM password_resets WHERE role = 'barber' AND barber_id = ?", id);
   await db.run("DELETE FROM barbers WHERE id = ?", id);
   return { upcoming_affected: upcoming.length };
+}
+
+// ---------------------------------------------------------------- calendar link (TT-040)
+
+// Each barber gets a private link to a calendar feed of their bookings, which
+// Apple Calendar (or Google Calendar, Outlook) subscribes to. It only goes one
+// way: the calendar app shows TrimTime's bookings and refreshes them on its
+// own schedule, and nothing changed there comes back to TrimTime. The link is
+// the only key, so it holds a long random secret; making a new one stops the
+// old one working. The feed has the customer's first name and the booking's
+// time, status and code: no phone number and no surname.
+
+const CALENDAR_TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/; // 32 random bytes, base64url
+const CALENDAR_DAYS_BACK = 30;
+const CALENDAR_DAYS_AHEAD = 366;
+const SLOT_MINUTES = 60;
+
+const newCalendarToken = () => crypto.randomBytes(32).toString("base64url");
+const calendarPath = (token: string) => `/calendar/${token}.ics`;
+
+function requireOwnCalendar(user: SessionUser | null, barberId: number) {
+  const u = requireStaff(user);
+  if (u.role !== "admin" && u.barber_id !== barberId) throw new HttpError(403, "You can only see your own calendar link");
+  return u;
+}
+
+// The barber's calendar link (its path; the page adds the site's address).
+// Made the first time it's asked for.
+export async function getCalendarLink(db: Db, user: SessionUser | null, barberId: number) {
+  requireOwnCalendar(user, barberId);
+  let barber = await barberOf(db, barberId);
+  if (!barber) throw new HttpError(404, "Barber not found");
+  if (!barber.calendar_token) {
+    // Two page loads at once both end up with the same link.
+    await db.run("UPDATE barbers SET calendar_token = ? WHERE id = ? AND calendar_token IS NULL", newCalendarToken(), barberId);
+    barber = await barberOf(db, barberId);
+  }
+  return { barber_id: barber.id, path: calendarPath(barber.calendar_token) };
+}
+
+// A new link, for when the old one got out. The old one stops working at once.
+export async function resetCalendarLink(db: Db, user: SessionUser | null, barberId: number) {
+  requireOwnCalendar(user, barberId);
+  if (!(await barberOf(db, barberId))) throw new HttpError(404, "Barber not found");
+  await db.run("UPDATE barbers SET calendar_token = ? WHERE id = ?", newCalendarToken(), barberId);
+  return getCalendarLink(db, user, barberId);
+}
+
+// iCalendar text: escape \ ; , and line breaks (RFC 5545 3.3.11).
+const icsText = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+// "20261110T160000Z"
+const icsTime = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+
+// Lines longer than 75 bytes are folded onto continuation lines starting with a space.
+function foldLine(line: string): string {
+  const out: string[] = [];
+  let current = "";
+  let bytes = 0;
+  for (const ch of line) {
+    const n = Buffer.byteLength(ch);
+    if (bytes + n > (out.length ? 74 : 75)) {
+      out.push(current);
+      current = "";
+      bytes = 0;
+    }
+    current += ch;
+    bytes += n;
+  }
+  out.push(current);
+  return out.join("\r\n ");
+}
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0].replace(/[,;.]+$/, "") || "Customer";
+
+// The feed for the barber whose link this is. Cancelled bookings are left
+// out, so a booking cancelled in TrimTime leaves the calendar at its next refresh.
+export async function calendarFeed(db: Db, token: unknown, now = Date.now()): Promise<string> {
+  const notFound = new HttpError(404, "This calendar link isn't valid any more. Ask for the new link on your TrimTime staff page.");
+  if (typeof token !== "string" || !CALENDAR_TOKEN_FORMAT.test(token)) throw notFound;
+  const barber = await db.get("SELECT * FROM barbers WHERE calendar_token = ?", token);
+  if (!barber || barber.calendar_token !== token) throw notFound;
+
+  const tz = await setting(db, "timezone");
+  const today = shopTodayIn(tz, now);
+  const rows = await db.all(
+    `${SELECT_APPOINTMENTS} WHERE a.barber_id = ? AND a.status <> 'cancelled' AND a.date >= ? AND a.date <= ? ORDER BY a.date, a.time`,
+    barber.id, addDays(today, -CALENDAR_DAYS_BACK), addDays(today, CALENDAR_DAYS_AHEAD));
+  const shop = await shopName(db);
+  const staffPage = publicUrl() ? `${publicUrl()}/staff` : "";
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//TrimTime//Barber bookings//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    `X-WR-CALNAME:${icsText(`${shop}: ${barber.name}`)}`,
+    `X-WR-CALDESC:${icsText(`${barber.name}'s bookings at ${shop}. Change or cancel bookings in TrimTime, not here.`)}`,
+    // A hint only: each calendar app decides how often it checks.
+    "REFRESH-INTERVAL;VALUE=DURATION:PT15M",
+    "X-PUBLISHED-TTL:PT15M",
+  ];
+  for (const app of rows) {
+    const start = startIn(tz, app);
+    const pending = app.status === "pending";
+    const title = `${firstName(app.customer_name)}${pending ? " (needs approval)" : ""}${app.premium ? " · premium" : ""}`;
+    const about = [
+      `Booking code ${app.ref}.`,
+      pending ? "Waiting for your approval." : "Confirmed.",
+      app.premium ? `Premium time: +$${app.premium_fee ?? await setting(db, "premium_fee")}, paid at the shop.` : "",
+      `To change or cancel it, use the TrimTime staff page${staffPage ? `: ${staffPage}` : ""}.`,
+    ].filter(Boolean).join(" ");
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:booking-${app.ref}@trimtime`,
+      `DTSTAMP:${icsTime(now)}`,
+      `DTSTART:${icsTime(start)}`,
+      `DTEND:${icsTime(start + SLOT_MINUTES * 60_000)}`,
+      `SUMMARY:${icsText(title)}`,
+      `DESCRIPTION:${icsText(about)}`,
+      `STATUS:${pending ? "TENTATIVE" : "CONFIRMED"}`,
+      "TRANSP:OPAQUE",
+      ...(staffPage ? [`URL:${staffPage}`] : []),
+      "END:VEVENT",
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(foldLine).join("\r\n") + "\r\n";
 }

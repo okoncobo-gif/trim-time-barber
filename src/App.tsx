@@ -33,6 +33,7 @@ import {
 } from './types';
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
+import { CalendarLink } from './components/CalendarLink';
 import { BookingCalendar } from './components/BookingCalendar';
 import { SpecialtyPicker, specialtiesFromForm } from './components/SpecialtyPicker';
 
@@ -1072,7 +1073,10 @@ export default function App() {
               )}
 
               {!isAdmin && user?.barber_id && (
-                <AvailabilityEditor barbers={barbers} ownBarberId={user.barber_id} onError={handleStaffError} />
+                <>
+                  <AvailabilityEditor barbers={barbers} ownBarberId={user.barber_id} onError={handleStaffError} />
+                  <CalendarLink barbers={barbers} ownBarberId={user.barber_id} onError={handleStaffError} />
+                </>
               )}
 
               {isAdmin && (
@@ -1262,6 +1266,7 @@ export default function App() {
                   </div>
 
                   <AvailabilityEditor barbers={barbers} ownBarberId={null} onError={handleStaffError} />
+                  <CalendarLink barbers={barbers} ownBarberId={null} onError={handleStaffError} />
 
                   <div className="flex items-center gap-3">
                     <label className={labelClass}>Show</label>
