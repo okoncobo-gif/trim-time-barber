@@ -34,6 +34,7 @@ import {
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
 import { BookingCalendar } from './components/BookingCalendar';
+import { SpecialtyPicker, specialtiesFromForm } from './components/SpecialtyPicker';
 
 const TIME_SLOTS = ['07:00', '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00', '19:00', '20:00'];
 const slotLabel = (t: string) => {
@@ -639,7 +640,7 @@ export default function App() {
     const formData = new FormData(form);
     const ok = await staffAction(() => appointmentService.createBarber({
       name: formData.get('name') as string,
-      specialty: formData.get('specialty') as string,
+      ...specialtiesFromForm(formData),
       password: (formData.get('password') as string) || undefined,
       phone: (formData.get('phone') as string) || undefined,
       email: (formData.get('email') as string) || undefined,
@@ -653,7 +654,7 @@ export default function App() {
     const formData = new FormData(e.currentTarget);
     const ok = await staffAction(() => appointmentService.updateBarber(editingBarber.id, {
       name: formData.get('name') as string,
-      specialty: formData.get('specialty') as string,
+      ...specialtiesFromForm(formData),
       password: (formData.get('password') as string) || undefined,
       phone: formData.get('phone') as string,
       email: formData.get('email') as string,
@@ -1146,10 +1147,6 @@ export default function App() {
                             <input name="name" required placeholder="Barber name" className={`w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5`} />
                           </div>
                           <div className="space-y-1">
-                            <label className={labelClass}>Specialty</label>
-                            <input name="specialty" required list="shop-services" placeholder="e.g. Men's Haircut" className={`w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5`} />
-                          </div>
-                          <div className="space-y-1">
                             <label className={labelClass}>Mobile (SMS)</label>
                             <input name="phone" type="tel" placeholder="Optional" className="w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5" />
                           </div>
@@ -1160,6 +1157,9 @@ export default function App() {
                           <div className="space-y-1">
                             <label className={labelClass}>Login password</label>
                             <input name="password" type="password" minLength={4} placeholder="Optional" className={`w-full rounded-xl border border-black/5 bg-white px-4 py-3 focus:outline-none focus:ring-2 focus:ring-black/5`} />
+                          </div>
+                          <div className="md:col-span-3 lg:col-span-6">
+                            <SpecialtyPicker services={services} labelClass={labelClass} />
                           </div>
                           <button type="submit" className="bg-black text-white px-6 py-3 rounded-xl font-semibold hover:bg-black/90 transition-all whitespace-nowrap">Add Barber</button>
                         </motion.form>
@@ -1366,10 +1366,7 @@ export default function App() {
                   <label className={labelClass}>Name</label>
                   <input name="name" required defaultValue={editingBarber.name} className={inputClass} />
                 </div>
-                <div className="space-y-2">
-                  <label className={labelClass}>Specialty</label>
-                  <input name="specialty" required list="shop-services" defaultValue={editingBarber.specialty} className={inputClass} />
-                </div>
+                <React.Fragment key={editingBarber.id}><SpecialtyPicker services={services} initial={editingBarber} labelClass={labelClass} /></React.Fragment>
                 <div className="space-y-2">
                   <label className={labelClass}>Mobile (for SMS)</label>
                   <input name="phone" type="tel" defaultValue={editingBarber.phone ?? ''} placeholder="Optional" className={inputClass} />
@@ -1463,7 +1460,6 @@ export default function App() {
             {pageLink('privacy', 'Privacy policy')}
           </div>
           <p className="text-sm text-black/40">© {new Date().getFullYear()} {shopName}. All rights reserved.</p>
-          <datalist id="shop-services">{services.map(s => <option key={s} value={s} />)}</datalist>
         </div>
       </footer>
     </div>

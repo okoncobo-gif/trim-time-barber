@@ -85,9 +85,9 @@ export const appointmentService = {
 
   // Barbers
   getBarbers: () => api<Barber[]>('GET', '/api/barbers'),
-  createBarber: (barber: { name: string; specialty: string; password?: string; phone?: string; email?: string }) =>
+  createBarber: (barber: { name: string; specialties: string[]; all_services: boolean; password?: string; phone?: string; email?: string }) =>
     api<{ id: number }>('POST', '/api/barbers', barber),
-  updateBarber: (id: number, updates: { name?: string; specialty?: string; password?: string; phone?: string; email?: string }) =>
+  updateBarber: (id: number, updates: { name?: string; specialties?: string[]; all_services?: boolean; password?: string; phone?: string; email?: string }) =>
     api<void>('PATCH', `/api/barbers/${id}`, updates),
   deleteBarber: (id: number, action: BarberRemovalAction, reassign_to?: number) =>
     api<{ upcoming_affected: number }>('DELETE', `/api/barbers/${id}`, { action, reassign_to }),

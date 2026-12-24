@@ -1,7 +1,9 @@
 export interface Barber {
   id: number;
   name: string;
-  specialty: string;
+  specialty: string;       // for display: "All services" or "Men's Haircut, Beard Trim"
+  specialties: string[];   // empty when all_services
+  all_services: boolean;   // offers every service the shop lists, including ones added later
   has_login?: boolean;   // only returned to the admin
   phone?: string | null; // only returned to the admin
   email?: string | null; // only returned to the admin (for password reset links)

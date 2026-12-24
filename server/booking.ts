@@ -1234,11 +1234,57 @@ export async function deleteAppointment(db: Db, user: SessionUser | null, id: nu
 
 // ---------------------------------------------------------------- barbers
 
+// A barber's specialties are kept in the barbers.specialty column: one per
+// line, or "*" for every service the shop offers (including ones added later).
+// A single value from before barbers could have several is simply a list of
+// one, so existing barbers need no change.
+export const ALL_SERVICES = "*";
+const MAX_SPECIALTIES = 20;
+
+export function specialtiesOf(stored: string | null | undefined): { all_services: boolean; specialties: string[] } {
+  const value = (stored ?? "").trim();
+  if (value === ALL_SERVICES) return { all_services: true, specialties: [] };
+  return { all_services: false, specialties: value.split("\n").map(x => x.trim()).filter(Boolean) };
+}
+
+// How the specialties read in lists: "All services" or "Men's Haircut, Beard Trim".
+export function specialtyLabel(stored: string | null | undefined): string {
+  const { all_services, specialties } = specialtiesOf(stored);
+  return all_services ? "All services" : specialties.join(", ");
+}
+
+// Takes { all_services: true }, { specialties: [...] } or the older
+// { specialty: "..." }, and gives the value to store, or undefined if the
+// body names none of them.
+function cleanSpecialties(body: any): string | undefined {
+  if (body?.all_services === true) return ALL_SERVICES;
+  let list: unknown[];
+  if (Array.isArray(body?.specialties)) list = body.specialties;
+  else if (body?.specialty !== undefined) list = [body.specialty];
+  else if (body?.all_services === false) list = [];
+  else return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") throw new HttpError(400, "Each specialty must be text");
+    const one = item.replace(/\s+/g, " ").trim();
+    if (!one) continue;
+    if (one === ALL_SERVICES) return ALL_SERVICES;
+    if (one.length > 100) throw new HttpError(400, "A specialty is too long");
+    if (seen.has(one.toLowerCase())) continue;
+    seen.add(one.toLowerCase());
+    out.push(one);
+  }
+  if (!out.length) throw new HttpError(400, "Choose at least one specialty, or All services");
+  if (out.length > MAX_SPECIALTIES) throw new HttpError(400, `Choose ${MAX_SPECIALTIES} specialties at most, or All services`);
+  return out.join("\n");
+}
+
 export async function listBarbers(db: Db, user: SessionUser | null) {
   const rows = await db.all("SELECT * FROM barbers ORDER BY name ASC");
   return rows.map((b: any) => {
     const out: any = {
-      id: b.id, name: b.name, specialty: b.specialty,
+      id: b.id, name: b.name, specialty: specialtyLabel(b.specialty), ...specialtiesOf(b.specialty),
       max_days_ahead: maxDaysOf(b), accepts_premium: !!b.accepts_premium,
     };
     if (user?.role === "admin") { out.has_login = !!b.password_hash; out.phone = b.phone ?? null; out.email = b.email ?? null; }
@@ -1261,7 +1307,8 @@ function cleanNewPassword(value: unknown): string {
 export async function createBarber(db: Db, user: SessionUser | null, body: any) {
   requireAdmin(user);
   const name = cleanText(body?.name, "Name");
-  const specialty = cleanText(body?.specialty, "Specialty");
+  const specialty = cleanSpecialties(body);
+  if (specialty === undefined) throw new HttpError(400, "Choose at least one specialty, or All services");
   const phone = cleanOptionalPhone(body?.phone);
   const email = cleanOptionalEmail(body?.email);
   const hash = body?.password ? hashPassword(cleanPassword(body.password)) : null;
@@ -1275,7 +1322,7 @@ export async function updateBarber(db: Db, user: SessionUser | null, id: number,
   const barber = await barberOf(db, id);
   if (!barber) throw new HttpError(404, "Barber not found");
   const name = body?.name !== undefined ? cleanText(body.name, "Name") : barber.name;
-  const specialty = body?.specialty !== undefined ? cleanText(body.specialty, "Specialty") : barber.specialty;
+  const specialty = cleanSpecialties(body) ?? barber.specialty;
   const phone = body?.phone !== undefined ? cleanOptionalPhone(body.phone) : barber.phone;
   const email = body?.email !== undefined ? cleanOptionalEmail(body.email) : barber.email;
   const hash = body?.password ? hashPassword(cleanPassword(body.password)) : barber.password_hash;
