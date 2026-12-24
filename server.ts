@@ -182,6 +182,32 @@ async function startServer() {
   app.patch("/api/barbers/:id", handle(async req => booking.updateBarber(db, await userOf(req), idOf(req), req.body)));
   app.delete("/api/barbers/:id", handle(async req => booking.deleteBarber(db, await userOf(req), idOf(req), req.body)));
 
+  // Calendar link (TT-040): barber sees their own, admin anyone's; a new link stops the old one.
+  app.get("/api/barbers/:id/calendar", handle(async req => booking.getCalendarLink(db, await userOf(req), idOf(req))));
+  app.post("/api/barbers/:id/calendar/reset", handle(async req => booking.resetCalendarLink(db, await userOf(req), idOf(req))));
+
+  // The calendar feed itself, which Apple Calendar, Google Calendar or Outlook
+  // subscribes to. No sign-in: the secret in the address is the key.
+  app.get("/calendar/:file", async (req, res) => {
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    res.set("Cache-Control", "no-cache, private");
+    res.set("Referrer-Policy", "no-referrer");
+    try {
+      const token = req.params.file.replace(/\.ics$/, "");
+      const body = await booking.calendarFeed(db, token);
+      res.type("text/calendar; charset=utf-8");
+      res.set("Content-Disposition", 'inline; filename="trimtime.ics"');
+      res.send(body);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).type("text/plain").send(err.message);
+      } else {
+        console.error(err);
+        res.status(500).type("text/plain").send("Something went wrong");
+      }
+    }
+  });
+
   // SMS log (admin)
   app.get("/api/messages", handle(async req => booking.listMessages(db, await userOf(req))));
 

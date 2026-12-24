@@ -838,3 +838,63 @@ test("barbers can have several specialties, or all services", async () => {
   await expectHttp(b.updateBarber(db, marcus, 1, { all_services: true }), 403);
   assert.deepEqual((await find(id)).specialties, ["Hot Towel Shave"]);
 });
+
+test("TT-040: each barber's private calendar link lists their bookings, without the customer's phone", async () => {
+  const db = await setup();
+  const tokenOf = (path: string) => path.replace(/^\/calendar\//, "").replace(/\.ics$/, "");
+
+  // Made on first ask, the same after that; own link only, or admin.
+  const link = await b.getCalendarLink(db, marcus, 1);
+  assert.match(link.path, /^\/calendar\/[A-Za-z0-9_-]{43}\.ics$/);
+  assert.equal((await b.getCalendarLink(db, marcus, 1)).path, link.path);
+  assert.equal((await b.getCalendarLink(db, admin, 1)).path, link.path);
+  await expectHttp(b.getCalendarLink(db, devon, 1), 403);
+  await expectHttp(b.getCalendarLink(db, null, 1), 401);
+  await expectHttp(b.resetCalendarLink(db, devon, 1), 403);
+  assert.notEqual((await b.getCalendarLink(db, devon, 2)).path, link.path);
+  // The secret isn't in the barber list.
+  assert.ok(!JSON.stringify(await b.listBarbers(db, admin)).includes(tokenOf(link.path)));
+
+  const sam = await book(db, { customer_name: "Sam Smith" });
+  await book(db, { customer_name: "Other Person", barber_id: 2 });
+  let feed = await b.calendarFeed(db, tokenOf(link.path), NOW);
+  assert.match(feed, /^BEGIN:VCALENDAR\r\n/);
+  assert.match(feed, /END:VCALENDAR\r\n$/);
+  assert.ok(feed.split("\r\n").every(line => Buffer.byteLength(line) <= 75));
+  const unfolded = feed.replace(/\r\n /g, "");
+  assert.equal(unfolded.match(/BEGIN:VEVENT/g)?.length, 1); // Devon's booking isn't in Marcus's calendar
+  assert.match(unfolded, new RegExp(`UID:booking-${sam.ref}@trimtime`));
+  assert.match(unfolded, /DTSTART:20261111T200000Z/); // 2 PM Chicago
+  assert.match(unfolded, /DTEND:20261111T210000Z/);
+  assert.match(unfolded, /SUMMARY:Sam \(needs approval\)/);
+  assert.match(unfolded, /STATUS:TENTATIVE/);
+  assert.ok(!unfolded.includes("Smith"));
+  assert.ok(!unfolded.includes("4567"));
+
+  // Approved: confirmed in the calendar.
+  const id = await idOf(db, sam.ref);
+  await b.updateAppointment(db, marcus, id, { status: "confirmed" }, NOW);
+  feed = (await b.calendarFeed(db, tokenOf(link.path), NOW)).replace(/\r\n /g, "");
+  assert.match(feed, /SUMMARY:Sam\r\n/);
+  assert.match(feed, /STATUS:CONFIRMED/);
+
+  // Cancelled in TrimTime: gone from the calendar.
+  await b.updateAppointment(db, marcus, id, { status: "cancelled" }, NOW);
+  assert.ok(!(await b.calendarFeed(db, tokenOf(link.path), NOW)).includes("BEGIN:VEVENT"));
+
+  // A new link stops the old one working.
+  const fresh = await b.resetCalendarLink(db, marcus, 1);
+  assert.notEqual(fresh.path, link.path);
+  await expectHttp(b.calendarFeed(db, tokenOf(link.path), NOW), 404);
+  assert.match(await b.calendarFeed(db, tokenOf(fresh.path), NOW), /BEGIN:VCALENDAR/);
+
+  // Made-up or malformed links find nothing.
+  await expectHttp(b.calendarFeed(db, "x".repeat(43), NOW), 404);
+  await expectHttp(b.calendarFeed(db, "", NOW), 404);
+  await expectHttp(b.calendarFeed(db, "../etc", NOW), 404);
+  await expectHttp(b.calendarFeed(db, undefined, NOW), 404);
+
+  // Removing a barber removes their link too.
+  await b.deleteBarber(db, admin, 1, { action: "cancel" }, NOW);
+  await expectHttp(b.calendarFeed(db, tokenOf(fresh.path), NOW), 404);
+});

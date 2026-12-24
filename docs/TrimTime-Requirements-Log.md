@@ -12,7 +12,7 @@ Online booking for a barbershop: customers book a barber and time slot; barbers 
 | Role | Can do |
 |---|---|
 | Customer (no account) | Book (normal or premium); look up a booking with code + phone; cancel ≥2h before; confirm attendance within 24h of the appointment |
-| Barber (own login) | See only their own bookings; approve, cancel, reschedule; move a booking to another barber; set their weekly hours, time off, booking window and premium opt-in |
+| Barber (own login) | See only their own bookings; approve, cancel, reschedule; move a booking to another barber; set their weekly hours, time off, booking window and premium opt-in; add their bookings to Apple Calendar with their calendar link (TT-040) |
 | Admin | Everything a barber can do, for all bookings; edit customer details; delete bookings; add/remove barbers and set their passwords and mobiles; shop settings; SMS log |
 
 The admin password is changed in Settings or set from Google Cloud with ADMIN_PASSWORD_HASH (docs/ADMIN-PASSWORD.md). The default `admin` was replaced on 2026-12-24. Until email is set up, the admin resets barbers' passwords and there is no "Forgot password?". Further hardening is post-MVP (TT-019).
@@ -57,6 +57,12 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 - **Provider:** Twilio. Texts are logged but not sent until keys are configured (TT-027). US registration is also required (TT-029).
 - **Barber and admin phones:** optional; with none set, no text is sent to that person.
 
+## Barber calendar (TT-040)
+- **What:** each barber has a private calendar link on their staff page. Apple Calendar (also Google Calendar or Outlook) subscribes to it, and their bookings show up there and update by themselves.
+- **Shows:** the barber's bookings from 30 days back to a year ahead: customer's first name, time, status (needs approval or confirmed) and booking code. No phone number or surname.
+- **One way only:** the calendar is read-only. Barbers approve, move and cancel bookings in TrimTime; a cancelled booking leaves the calendar the next time Apple refreshes it. Blocking time in Apple Calendar doesn't close times in TrimTime (use time off).
+- **If the link gets out:** the barber or the admin makes a new link, and the old one stops working. Removing a barber removes their link.
+
 ## Open decisions
 - **Q10:** premium hours window.
 - **Q11:** default booking window.
@@ -83,3 +89,4 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 | 2026-12-24 | Default admin password replaced by the owner from Cloud Shell (ADMIN_PASSWORD_HASH). Guide for changing and resetting admin and barber passwords: docs/ADMIN-PASSWORD.md | (this PR) |
 | 2026-12-24 | Clear **Sign out** button on the staff pages; signing out ends the session on the server; staff data isn't cached by the browser | #15 |
 | 2026-12-24 | Barbers can have several specialties: tick any of the shop's services, add others, or choose "All services" (covers services added later). Barbers saved with one specialty keep it, no data change needed | (this PR) |
+| 2026-12-24 | Barber calendar link: each barber's bookings in Apple Calendar (or Google, Outlook) through a private subscription link on their staff page, with setup steps; cancelled bookings drop off; barber or admin can make a new link | (this PR) |
