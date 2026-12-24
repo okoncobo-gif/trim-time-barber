@@ -177,6 +177,13 @@ export async function initDb(db: Db) {
       used_at TEXT,
       created_at TEXT NOT NULL
     );
+
+    -- Staff sessions ended with Sign out. Kept until the session would have
+    -- expired anyway, so a copied or left-behind token can't be used again.
+    CREATE TABLE IF NOT EXISTS signed_out_sessions (
+      token_hash TEXT PRIMARY KEY,
+      expires_at TEXT NOT NULL        -- ISO time
+    );
   `);
 
   // Columns added after the first release: add them to existing databases.
@@ -622,7 +629,8 @@ export async function login(db: Db, body: any, now = Date.now()): Promise<{ toke
   return { token: `${payload}.${await sign(db, payload)}`, user };
 }
 
-export async function verifyToken(db: Db, header: string | undefined, now = Date.now()): Promise<SessionUser | null> {
+// Checks a session token's signature and expiry, and that it hasn't been signed out.
+async function readToken(db: Db, header: string | undefined, now: number): Promise<{ token: string; data: any } | null> {
   const token = header?.startsWith("Bearer ") ? header.slice(7) : "";
   const [payload, sig] = token.split(".");
   if (!payload || !sig) return null;
@@ -631,6 +639,14 @@ export async function verifyToken(db: Db, header: string | undefined, now = Date
   let data: any;
   try { data = JSON.parse(Buffer.from(payload, "base64url").toString()); } catch { return null; }
   if (!data || typeof data.exp !== "number" || data.exp < now) return null;
+  if (await db.get("SELECT 1 AS x FROM signed_out_sessions WHERE token_hash = ?", tokenHash(token))) return null;
+  return { token, data };
+}
+
+export async function verifyToken(db: Db, header: string | undefined, now = Date.now()): Promise<SessionUser | null> {
+  const read = await readToken(db, header, now);
+  if (!read) return null;
+  const { data } = read;
   if (data.role === "barber") {
     // Barber removed, or password changed, since signing in: session no longer valid.
     const barber = await barberOf(db, Number(data.barber_id));
@@ -639,6 +655,19 @@ export async function verifyToken(db: Db, header: string | undefined, now = Date
   }
   if (data.role !== "admin" || data.pwv !== passwordVersion(await setting(db, "admin_password_hash"))) return null;
   return { role: "admin", barber_id: null, name: "Admin" };
+}
+
+// Sign out: this session's token stops working on the server straight away
+// (other sessions, on other devices, stay signed in). Signing out twice, or
+// with a token that has already ended, is fine.
+export async function logout(db: Db, header: string | undefined, now = Date.now()) {
+  const read = await readToken(db, header, now);
+  if (read) {
+    await db.run("INSERT INTO signed_out_sessions (token_hash, expires_at) VALUES (?, ?) ON CONFLICT (token_hash) DO NOTHING",
+      tokenHash(read.token), nowIso(read.data.exp));
+  }
+  await db.run("DELETE FROM signed_out_sessions WHERE expires_at < ?", nowIso(now));
+  return { success: true };
 }
 
 function requireStaff(user: SessionUser | null): SessionUser {

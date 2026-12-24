@@ -17,6 +17,8 @@ Online booking for a barbershop: customers book a barber and time slot; barbers 
 
 The admin password is changed in Settings or set from Google Cloud with ADMIN_PASSWORD_HASH (docs/ADMIN-PASSWORD.md). The default `admin` was replaced on 2026-12-24. Until email is set up, the admin resets barbers' passwords and there is no "Forgot password?". Further hardening is post-MVP (TT-019).
 
+Staff sign out with the **Sign out** button at the top of every staff page. It ends that session on the server straight away (other devices stay signed in), goes back to the booking page, and Back then shows the sign-in screen, not the dashboard. Sessions also end on their own after 12 hours.
+
 ## Booking rules
 | Rule | Value | Source |
 |---|---|---|
@@ -79,3 +81,4 @@ The admin password is changed in Settings or set from Google Cloud with ADMIN_PA
 | 2026-12-20 | Logo and "Back to booking" on the policy pages; addresses for My Booking (/my-booking) and staff (/staff) so Back works; Staff Login link removed from customer pages, staff sign in at /staff (noindex); reset links open /staff | #10 |
 | 2026-12-20 | Admin password: change it in Settings, or set or reset it from Google Cloud with a hash (ADMIN_PASSWORD_HASH). No "Forgot password?" until email is set up (post-MVP); the admin resets barber passwords; reset links no longer written to the log | #11 |
 | 2026-12-24 | Default admin password replaced by the owner from Cloud Shell (ADMIN_PASSWORD_HASH). Guide for changing and resetting admin and barber passwords: docs/ADMIN-PASSWORD.md | (this PR) |
+| 2026-12-24 | Clear **Sign out** button on the staff pages; signing out ends the session on the server; staff data isn't cached by the browser | (this PR) |

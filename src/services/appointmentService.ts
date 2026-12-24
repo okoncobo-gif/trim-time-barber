@@ -51,7 +51,14 @@ export const appointmentService = {
   forgotPassword: (email: string) => api<{ success: boolean; message: string }>('POST', '/api/auth/forgot', { email }),
   resetPassword: (token: string, password: string) =>
     api<{ success: boolean; role: 'admin' | 'barber'; barber_id: number | null }>('POST', '/api/auth/reset', { token, password }),
+  // Forgets the token in this tab (used when the session has already ended).
   logout: () => setToken(null),
+  // Sign out: ends the session on the server too, then forgets the token.
+  // The tab is signed out even if the server can't be reached.
+  async signOut() {
+    try { if (token) await api('POST', '/api/auth/logout'); } catch { /* still sign out here */ }
+    setToken(null);
+  },
 
   // Customer
   create: (appointment: NewAppointment) => api<CustomerBooking>('POST', '/api/appointments', appointment),
