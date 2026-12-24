@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Clock,
@@ -361,6 +361,12 @@ export default function App() {
   const [formTime, setFormTime] = useState('');
   const [premiumAck, setPremiumAck] = useState(false);
   const [smsConsent, setSmsConsent] = useState(false);
+  // One gentle reminder per booking if the text box isn't ticked. Texts stay optional.
+  const [showSmsReminder, setShowSmsReminder] = useState(false);
+  const [smsHighlight, setSmsHighlight] = useState(false);
+  const smsReminderDone = useRef(false);
+  const smsBoxRef = useRef<HTMLInputElement>(null);
+  const bookingFormRef = useRef<HTMLFormElement>(null);
   const [daySlots, setDaySlots] = useState<DaySlots | null>(null);
   const [availableDays, setAvailableDays] = useState<AvailableDays | null>(null);
   const [daysLoading, setDaysLoading] = useState(false);
@@ -543,6 +549,13 @@ export default function App() {
       setBookingStatus('idle');
       return;
     }
+    if (!smsConsent && !smsReminderDone.current) {
+      smsReminderDone.current = true;
+      setShowSmsReminder(true);
+      setBookingStatus('idle');
+      return;
+    }
+    setShowSmsReminder(false);
     const newApp: NewAppointment = {
       customer_name: formData.get('name') as string,
       customer_phone: formData.get('phone') as string,
@@ -560,6 +573,7 @@ export default function App() {
       setFormBarber('');
       setAvailableDays(null);
       setSmsConsent(false);
+      smsReminderDone.current = false;
     } catch (error) {
       setBookingError(errorMessage(error));
       loadSlots(); // a slot may have just been taken
@@ -701,6 +715,23 @@ export default function App() {
 
   // TT-036: Book stays off until barber, day and time are chosen (and the premium fee accepted).
   const chosenSlot = daySlots?.slots.find(x => x.time === formTime);
+  const changeSmsConsent = (checked: boolean) => {
+    setSmsConsent(checked);
+    if (checked) setShowSmsReminder(false);
+  };
+  // "Add text updates" takes the customer to the box; they tick it themselves.
+  const goToSmsBox = () => {
+    setShowSmsReminder(false);
+    smsBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    smsBoxRef.current?.focus({ preventScroll: true });
+    setSmsHighlight(true);
+    window.setTimeout(() => setSmsHighlight(false), 2500);
+  };
+  const bookWithoutTexts = () => {
+    setShowSmsReminder(false);
+    bookingFormRef.current?.requestSubmit();
+  };
+
   const canBook = !!formBarber && !!formDate && !!chosenSlot && (chosenSlot.kind !== 'premium' || premiumAck);
   const bookHint = !formBarber ? 'Choose a barber to continue.'
     : !formDate ? 'Pick a day to continue.'
@@ -867,7 +898,7 @@ export default function App() {
                 ) : (
                   <>
                     <h2 className="text-2xl font-serif mb-8">Reserve your spot</h2>
-                    <form onSubmit={handleBook} className="space-y-6">
+                    <form ref={bookingFormRef} onSubmit={handleBook} className="space-y-6">
                       <div className="space-y-2">
                         <label className={labelClass}>Full Name</label>
                         <div className="relative">
@@ -947,16 +978,26 @@ export default function App() {
                         </div>
                       )}
 
-                      <label className="flex items-start gap-3 text-xs text-black/60 p-3 rounded-xl bg-black/[0.02] border border-black/5">
-                        <input type="checkbox" checked={smsConsent} onChange={e => setSmsConsent(e.target.checked)} className="mt-0.5 shrink-0" />
-                        <span>
-                          Text me about this booking. I agree to get appointment texts from {shopName}
-                          {settings.shop_legal_name && settings.shop_legal_name !== shopName ? `, sent by ${settings.shop_legal_name},` : ''} at the number above:
-                          when my booking is received, confirmed, changed or cancelled, and a reminder before it.
-                          Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help.
-                          See the {pageLink('terms', 'Terms')}, {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')}.
-                        </span>
-                      </label>
+                      <div className={`rounded-xl border-2 p-4 transition-all ${smsConsent ? 'border-emerald-500 bg-emerald-50/60' : 'border-black/15 bg-white'} ${smsHighlight ? 'ring-4 ring-amber-300' : ''}`}>
+                        <div className="flex items-center gap-2 mb-1">
+                          <MessageSquare className={`w-4 h-4 ${smsConsent ? 'text-emerald-700' : 'text-black/70'}`} />
+                          <p className="text-sm font-semibold">Get text updates <span className="font-normal text-black/50">(optional)</span></p>
+                          {smsConsent && (
+                            <span className="ml-auto flex items-center gap-1 text-xs font-semibold text-emerald-700"><CheckCircle2 className="w-3.5 h-3.5" /> On</span>
+                          )}
+                        </div>
+                        <p className="text-sm text-black/60 mb-3">Know when your booking is confirmed and get a reminder before your cut.</p>
+                        <label className="flex items-start gap-3 text-xs text-black/70 leading-relaxed cursor-pointer">
+                          <input ref={smsBoxRef} type="checkbox" checked={smsConsent} onChange={e => changeSmsConsent(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-black cursor-pointer" />
+                          <span>
+                            Text me about this booking. I agree to get appointment texts from {shopName}
+                            {settings.shop_legal_name && settings.shop_legal_name !== shopName ? `, sent by ${settings.shop_legal_name},` : ''} at the number above:
+                            when my booking is received, confirmed, changed or cancelled, and a reminder before it.
+                            Usually 2 to 5 texts per booking. Message and data rates may apply. Reply STOP to opt out, HELP for help.
+                            See the {pageLink('terms', 'Terms')}, {pageLink('sms-terms', 'Text message terms')} and {pageLink('privacy', 'Privacy policy')}.
+                          </span>
+                        </label>
+                      </div>
 
                       <p className="text-xs text-black/40">
                         Book at least {settings.min_lead_hours || 1} hour ahead. Without texts, check your booking any time
@@ -964,6 +1005,22 @@ export default function App() {
                       </p>
 
                       {bookingError && <p className="text-sm text-red-600">{bookingError}</p>}
+
+                      {showSmsReminder && !smsConsent && (
+                        <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-3">
+                          <p className="text-sm text-amber-900">
+                            <b>You won't get a confirmation or reminder text.</b> Want text updates? Tick the text updates box above.
+                          </p>
+                          <div className="flex gap-2">
+                            <button type="button" onClick={goToSmsBox} className="flex-1 py-3 rounded-xl text-sm font-semibold bg-black text-white hover:bg-black/90 transition-all">
+                              Add text updates
+                            </button>
+                            <button type="button" onClick={bookWithoutTexts} className="flex-1 py-3 rounded-xl text-sm font-semibold border border-black/10 bg-white hover:bg-black/5 transition-all">
+                              Book without texts
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {!canBook && bookingStatus !== 'submitting' && (
                         <p className="text-xs text-black/40 text-center">{bookHint}</p>

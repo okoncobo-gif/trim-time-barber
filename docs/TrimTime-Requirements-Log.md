@@ -56,6 +56,7 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 
 - **Provider:** Twilio. Texts are logged but not sent until keys are configured (TT-027). US registration is also required (TT-029).
 - **Barber and admin phones:** optional; with none set, no text is sent to that person.
+- **Customer opt-in:** an unchecked, optional "Get text updates" box on the booking form, with the consent wording and links to the terms, text message terms and privacy policy. Booking works without it. If the customer presses Book without ticking it, they see one reminder ("You won't get a confirmation or reminder text") with **Add text updates**, which takes them to the box to tick themselves, or **Book without texts**.
 
 ## Open decisions
 - **Q10:** premium hours window.
@@ -83,3 +84,4 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 | 2026-12-24 | Default admin password replaced by the owner from Cloud Shell (ADMIN_PASSWORD_HASH). Guide for changing and resetting admin and barber passwords: docs/ADMIN-PASSWORD.md | (this PR) |
 | 2026-12-24 | Clear **Sign out** button on the staff pages; signing out ends the session on the server; staff data isn't cached by the browser | #15 |
 | 2026-12-24 | Barbers can have several specialties: tick any of the shop's services, add others, or choose "All services" (covers services added later). Barbers saved with one specialty keep it, no data change needed | (this PR) |
+| 2026-12-24 | Text opt-in on the booking form is easier to see: its own "Get text updates (optional)" panel with a larger box, green when on. One reminder before booking without texts. Consent wording, links and the unchecked default are unchanged | (this PR) |
