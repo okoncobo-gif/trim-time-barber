@@ -507,13 +507,25 @@ export default function App() {
     }
   };
 
+  // Clears everything staff could see, so none of it shows again (Back button included).
   const endSession = () => {
     appointmentService.logout();
     setUser(null);
     setAppointments([]);
+    setMessages([]);
+    setShowMessages(false);
+    setEditingAppointment(null);
+    setEditingBarber(null);
+    setRemovingBarber(null);
+    setShowAddBarber(false);
+    setIsEditingHours(false);
+    fetchSettings();
     fetchBarbers();
   };
-  const signOut = () => {
+  // Sign out ends the session on the server, then goes to the booking page.
+  // Back from there shows the staff sign-in screen, not the dashboard.
+  const signOut = async () => {
+    await appointmentService.signOut();
     endSession();
     navigate('/');
   };
@@ -734,15 +746,19 @@ export default function App() {
                 className="flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-full border border-black/10 hover:bg-black hover:text-white transition-colors"
               >
                 {view === 'customer' ? (
-                  <><Settings className="w-4 h-4" /> Dashboard</>
+                  <><Settings className="w-4 h-4" /> <span className="hidden sm:inline">Dashboard</span></>
                 ) : (
-                  <><User className="w-4 h-4" /> Booking page</>
+                  <><User className="w-4 h-4" /> <span className="hidden sm:inline">Booking page</span></>
                 )}
               </button>
             )}
             {user && (
-              <button onClick={signOut} title={`Sign out ${user.name}`} className="p-2 rounded-full hover:bg-black/5 text-black/50 hover:text-black transition-colors">
-                <LogOut className="w-4 h-4" />
+              <button
+                onClick={signOut}
+                title={`Sign out ${user.name}`}
+                className="flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-full bg-black text-white hover:bg-black/80 transition-colors"
+              >
+                <LogOut className="w-4 h-4" /> Sign out
               </button>
             )}
           </div>

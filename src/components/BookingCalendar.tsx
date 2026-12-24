@@ -21,7 +21,7 @@ export function BookingCalendar({ days, value, onChange, loading }: {
   onChange: (date: string) => void;
   loading?: boolean;
 }) {
-  const [month, setMonth] = useState(days ? monthOf(value || days.open_dates[0] || days.today) : '');
+  const [shownMonth, setMonth] = useState(days ? monthOf(value || days.open_dates[0] || days.today) : '');
   useEffect(() => {
     if (days) setMonth(monthOf(value || days.open_dates[0] || days.today));
     // Only jump when a different barber's calendar arrives.
@@ -35,6 +35,11 @@ export function BookingCalendar({ days, value, onChange, loading }: {
     return <div className="rounded-xl border border-black/5 bg-black/[0.02] p-4 text-sm text-black/50">No open days in the next {days.max_days_ahead} days. Please choose another barber.</div>;
   }
 
+  // The calendar first mounts before a barber is chosen, so `shownMonth` is still
+  // empty on the first draw after the days arrive (the effect above sets it
+  // just after). Fall back to the barber's first open month here, or the
+  // empty month makes Array(NaN) throw and the whole page goes blank.
+  const month = shownMonth || monthOf(value || days.open_dates[0] || days.today);
   const open = new Set(days.open_dates);
   const [y, m] = month.split('-').map(Number);
   const firstWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();

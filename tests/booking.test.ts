@@ -250,6 +250,32 @@ test("SMS delivery: logged as not_sent without Twilio; sent/failed with a sender
   await expectHttp(b.listMessages(db, marcus), 403);
 });
 
+test("sign out ends that session on the server; other sessions stay signed in", async () => {
+  const db = await setup();
+  const first = (await b.login(db, { role: "admin", password: "admin" }, NOW)).token;
+  const other = (await b.login(db, { role: "admin", password: "admin" }, NOW + 1000)).token;
+  await b.updateBarber(db, admin, 1, { password: "marcus1" });
+  const barber = (await b.login(db, { role: "barber", barber_id: 1, password: "marcus1" }, NOW)).token;
+
+  assert.deepEqual(await b.logout(db, `Bearer ${first}`, NOW), { success: true });
+  assert.equal(await b.verifyToken(db, `Bearer ${first}`, NOW), null);
+  assert.equal((await b.verifyToken(db, `Bearer ${other}`, NOW))?.role, "admin");
+  await b.logout(db, `Bearer ${barber}`, NOW);
+  assert.equal(await b.verifyToken(db, `Bearer ${barber}`, NOW), null);
+
+  // Signing out again, with a broken token or none, is harmless.
+  await b.logout(db, `Bearer ${first}`, NOW);
+  await b.logout(db, "Bearer garbage.sig", NOW);
+  await b.logout(db, undefined, NOW);
+  // A new sign-in works as usual.
+  const again = (await b.login(db, { role: "admin", password: "admin" }, NOW + 2000)).token;
+  assert.equal((await b.verifyToken(db, `Bearer ${again}`, NOW))?.role, "admin");
+
+  // Signed-out entries are cleared once those sessions would have expired anyway.
+  await b.logout(db, `Bearer ${other}`, NOW + 13 * H);
+  assert.equal(Number((await db.get("SELECT COUNT(*) AS n FROM signed_out_sessions")).n), 0);
+});
+
 test("tokens, sessions of removed barbers, private settings", async () => {
   const db = await setup();
   await expectHttp(b.login(db, { role: "admin", password: "wrong" }), 401);
