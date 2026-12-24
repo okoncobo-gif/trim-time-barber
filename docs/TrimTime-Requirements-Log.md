@@ -15,7 +15,7 @@ Online booking for a barbershop: customers book a barber and time slot; barbers 
 | Barber (own login) | See only their own bookings; approve, cancel, reschedule; move a booking to another barber; set their weekly hours, time off, booking window and premium opt-in |
 | Admin | Everything a barber can do, for all bookings; edit customer details; delete bookings; add/remove barbers and set their passwords and mobiles; shop settings; SMS log |
 
-The admin password is changed in Settings or set from Google Cloud with ADMIN_PASSWORD_HASH (docs/LAUNCH-SETUP.md). Until email is set up, the admin resets barbers' passwords and there is no "Forgot password?". Further hardening is post-MVP (TT-019).
+The admin password is changed in Settings or set from Google Cloud with ADMIN_PASSWORD_HASH (docs/ADMIN-PASSWORD.md). The default `admin` was replaced on 2026-12-24. Until email is set up, the admin resets barbers' passwords and there is no "Forgot password?". Further hardening is post-MVP (TT-019).
 
 ## Booking rules
 | Rule | Value | Source |
@@ -67,7 +67,7 @@ The admin password is changed in Settings or set from Google Cloud with ADMIN_PA
 - **TT-001:** bookings are stored inside the container and reset on every deploy. Move to Cloud SQL or Firestore.
 - **TT-027 / TT-029:** Twilio account and US SMS registration.
 - **TT-028:** a Cloud Scheduler job so warnings and reminders fire with no site traffic.
-- **TT-019:** stronger admin login. Staff sign-in moved to /staff and hidden from customers (Dec 2026); sign-in limits and two-step sign-in still to decide.
+- **TT-019:** stronger admin login. Staff sign-in moved to /staff and hidden from customers, and the default admin password replaced (Dec 2026). Sign-in limits, email code and Google sign-in are parked post-MVP.
 
 ## Change history
 | Date | Change | PR |
@@ -77,4 +77,5 @@ The admin password is changed in Settings or set from Google Cloud with ADMIN_PA
 | 2026-11-07 | Attendance confirmation; SMS; barber required; barber reschedule/move; auto-approve 1h before + 3h warnings | #3 |
 | 2026-11-07 | Barber availability (hours, booking window, time off); open-slot booking; no double-booking; premium requests; text-your-barber reminder | #4 (in review) |
 | 2026-12-20 | Logo and "Back to booking" on the policy pages; addresses for My Booking (/my-booking) and staff (/staff) so Back works; Staff Login link removed from customer pages, staff sign in at /staff (noindex); reset links open /staff | #10 |
-| 2026-12-20 | Admin password: change it in Settings, or set or reset it from Google Cloud with a hash (ADMIN_PASSWORD_HASH). No "Forgot password?" until email is set up (post-MVP); the admin resets barber passwords; reset links no longer written to the log | (this PR) |
+| 2026-12-20 | Admin password: change it in Settings, or set or reset it from Google Cloud with a hash (ADMIN_PASSWORD_HASH). No "Forgot password?" until email is set up (post-MVP); the admin resets barber passwords; reset links no longer written to the log | #11 |
+| 2026-12-24 | Default admin password replaced by the owner from Cloud Shell (ADMIN_PASSWORD_HASH). Guide for changing and resetting admin and barber passwords: docs/ADMIN-PASSWORD.md | (this PR) |
