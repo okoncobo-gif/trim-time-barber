@@ -160,8 +160,8 @@ function MyBooking({ initial, onClose }: { initial: { ref: string; phone: string
 
 // ------------------------------------------------------------------ staff: sign in
 
-function StaffLogin({ barbers, onClose, onSignedIn }: {
-  barbers: Barber[]; onClose: () => void; onSignedIn: (u: SessionUser) => void;
+function StaffLogin({ barbers, emailReset, onClose, onSignedIn }: {
+  barbers: Barber[]; emailReset: boolean; onClose: () => void; onSignedIn: (u: SessionUser) => void;
 }) {
   const [who, setWho] = useState('admin');
   const [password, setPassword] = useState('');
@@ -231,9 +231,56 @@ function StaffLogin({ barbers, onClose, onSignedIn }: {
         <input type="password" required autoFocus placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} className={inputClass} />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button type="submit" className={primaryButton}>Sign in</button>
-        <button type="button" onClick={() => { setForgot(true); setError(''); }} className="w-full text-sm text-black/50 hover:text-black">Forgot password?</button>
+        {emailReset
+          ? <button type="button" onClick={() => { setForgot(true); setError(''); }} className="w-full text-sm text-black/50 hover:text-black">Forgot password?</button>
+          : <p className="text-center text-sm text-black/50">Forgot your password? Ask the shop admin to reset it.</p>}
       </form>
     </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ admin: change the admin password
+
+function ChangeAdminPassword({ onChanged }: { onChanged: (u: SessionUser) => void }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setDone(false);
+    if (next !== repeat) { setError("The two new passwords don't match"); return; }
+    setBusy(true);
+    try {
+      onChanged(await appointmentService.changeAdminPassword(current, next));
+      setCurrent(''); setNext(''); setRepeat('');
+      setDone(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-2">
+      <label className={`${labelClass} flex items-center gap-1`}><KeyRound className="w-3 h-3" /> Change admin password</label>
+      <div className="grid gap-2 md:grid-cols-3">
+        <input type="password" required autoComplete="current-password" placeholder="Current password" value={current} onChange={e => setCurrent(e.target.value)} className={inputClass} />
+        <input type="password" required minLength={8} autoComplete="new-password" placeholder="New password (8+ characters)" value={next} onChange={e => setNext(e.target.value)} className={inputClass} />
+        <input type="password" required minLength={8} autoComplete="new-password" placeholder="Type it again" value={repeat} onChange={e => setRepeat(e.target.value)} className={inputClass} />
+      </div>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {done && <p className="text-sm text-green-700">Admin password changed. Anyone else signed in as admin has been signed out.</p>}
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm text-black/40">Use a long password nobody else knows. You stay signed in here.</p>
+        <button type="submit" disabled={busy} className="px-6 py-3 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">{busy ? 'Saving…' : 'Change'}</button>
+      </div>
+    </form>
   );
 }
 
@@ -1025,8 +1072,14 @@ export default function App() {
                         <input key={settings.admin_email} name="admin_email" type="email" defaultValue={settings.admin_email} placeholder="you@example.com" className={`${inputClass} flex-1`} />
                         <button type="submit" className="px-6 py-3 rounded-xl font-semibold border border-black/10 hover:bg-black/5 transition-all">Save</button>
                       </div>
-                      <p className="text-sm text-black/40">If you forget the admin password, "Forgot password?" on the sign-in screen emails a reset link here.</p>
+                      <p className="text-sm text-black/40">
+                        {settings.password_reset_email
+                          ? 'If you forget the admin password, "Forgot password?" on the sign-in screen emails a reset link here.'
+                          : "Reset links by email aren't switched on yet. Until then, the admin password is reset from Google Cloud."}
+                      </p>
                     </form>
+
+                    <ChangeAdminPassword onChanged={setUser} />
 
                     <form onSubmit={handlePremiumFee} className="space-y-2">
                       <label className={labelClass}>Premium request fee (USD)</label>
@@ -1291,6 +1344,7 @@ export default function App() {
           {route === 'staff' && sessionChecked && !user && !resetToken && (
             <StaffLogin
               barbers={barbers}
+              emailReset={!!settings.password_reset_email}
               onClose={goBack}
               onSignedIn={setUser}
             />
@@ -1320,7 +1374,8 @@ export default function App() {
                 </div>
                 <div className="space-y-2">
                   <label className={`${labelClass} flex items-center gap-1`}><KeyRound className="w-3 h-3" /> {editingBarber.has_login ? 'Reset login password' : 'Set login password'}</label>
-                  <input name="password" type="password" minLength={4} placeholder={editingBarber.has_login ? 'Leave blank to keep current' : 'At least 4 characters'} className={inputClass} />
+                  <input name="password" type="password" minLength={4} autoComplete="new-password" placeholder={editingBarber.has_login ? 'Leave blank to keep current' : 'At least 4 characters'} className={inputClass} />
+                  {editingBarber.has_login && <p className="text-xs text-black/40">A new password signs {editingBarber.name} out everywhere. Tell them the new one in person or by phone.</p>}
                 </div>
                 <button type="submit" className={primaryButton}><Save className="w-4 h-4" /> Save Changes</button>
               </form>

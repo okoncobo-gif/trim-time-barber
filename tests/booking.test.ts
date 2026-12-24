@@ -328,8 +328,84 @@ test("password reset by email: admin and barbers, one-time links, old sessions s
   await b.requestPasswordReset(db, { email: "marcus@example.com" }, mailer, NOW + 2 * H);
   assert.equal(sent.length - before, 2);
 
-  // Without an email service, nothing is sent and the request still succeeds.
-  assert.equal((await b.requestPasswordReset(db, { email: "owner@example.com" }, null, NOW + 3 * H)).success, true);
+  // Without an email service there's no self-service reset: the answer says to ask the admin.
+  const before2 = sent.length;
+  await expectHttp(b.requestPasswordReset(db, { email: "owner@example.com" }, null, NOW + 3 * H), 400);
+  assert.equal(sent.length, before2);
+});
+
+test("admin changes the admin password in Settings", async () => {
+  const db = await setup();
+  const first = await b.login(db, { role: "admin", password: "admin" }, NOW);
+  const other = (await b.login(db, { role: "admin", password: "admin" }, NOW)).token;
+  const me = await b.verifyToken(db, `Bearer ${first.token}`, NOW);
+
+  await expectHttp(b.changeAdminPassword(db, null, { current_password: "admin", new_password: "long-new-pass" }, NOW), 401);
+  await expectHttp(b.changeAdminPassword(db, marcus, { current_password: "admin", new_password: "long-new-pass" }, NOW), 403);
+  await expectHttp(b.changeAdminPassword(db, me, { current_password: "wrong", new_password: "long-new-pass" }, NOW), 400);
+  await expectHttp(b.changeAdminPassword(db, me, { current_password: "admin", new_password: "short" }, NOW), 400);
+
+  const changed = await b.changeAdminPassword(db, me, { current_password: "admin", new_password: "long-new-pass" }, NOW);
+  // This session gets a fresh token; every older admin session is signed out.
+  assert.equal((await b.verifyToken(db, `Bearer ${changed.token}`, NOW))?.role, "admin");
+  assert.equal(await b.verifyToken(db, `Bearer ${first.token}`, NOW), null);
+  assert.equal(await b.verifyToken(db, `Bearer ${other}`, NOW), null);
+  await expectHttp(b.login(db, { role: "admin", password: "admin" }, NOW), 401);
+  assert.ok(await b.login(db, { role: "admin", password: "long-new-pass" }, NOW));
+  // The stored value is a salted hash, not the password.
+  const stored = (await db.get("SELECT value FROM settings WHERE key = 'admin_password_hash'")).value;
+  assert.match(stored, /^[0-9a-f]{32}:[0-9a-f]{64}$/);
+  assert.equal(stored.includes("long-new-pass"), false);
+});
+
+test("admin password set or reset from Google Cloud with ADMIN_PASSWORD_HASH", async () => {
+  const db = await setup();
+  // The same hash the Cloud Shell command in docs/LAUNCH-SETUP.md makes.
+  const makeHash = (password: string) => {
+    const salt = crypto.randomBytes(16).toString("hex");
+    return `${salt}:${crypto.scryptSync(password, salt, 32).toString("hex")}`;
+  };
+  const oldSession = (await b.login(db, { role: "admin", password: "admin" }, NOW)).token;
+
+  // A value that isn't a hash (e.g. the password pasted by mistake) is ignored.
+  await b.applyAdminPasswordHash(db, "my-plain-password");
+  assert.ok(await b.login(db, { role: "admin", password: "admin" }, NOW));
+
+  await b.applyAdminPasswordHash(db, makeHash("from-cloud-shell-1"));
+  await expectHttp(b.login(db, { role: "admin", password: "admin" }, NOW), 401);
+  assert.equal(await b.verifyToken(db, `Bearer ${oldSession}`, NOW), null);
+  const session = await b.login(db, { role: "admin", password: "from-cloud-shell-1" }, NOW);
+
+  // A later change in Settings survives restarts with the same ADMIN_PASSWORD_HASH.
+  const hash1 = makeHash("ignored");
+  await b.applyAdminPasswordHash(db, hash1);
+  const me = await b.verifyToken(db, `Bearer ${(await b.login(db, { role: "admin", password: "ignored" }, NOW)).token}`, NOW);
+  await b.changeAdminPassword(db, me, { current_password: "ignored", new_password: "changed-in-app" }, NOW);
+  await b.applyAdminPasswordHash(db, hash1); // restart: same value, not applied again
+  await b.initDb(db);
+  assert.ok(await b.login(db, { role: "admin", password: "changed-in-app" }, NOW));
+  assert.equal(await b.verifyToken(db, `Bearer ${session.token}`, NOW), null);
+
+  // Forgot it: a new hash resets it.
+  await b.applyAdminPasswordHash(db, makeHash("reset-again-2"));
+  await expectHttp(b.login(db, { role: "admin", password: "changed-in-app" }, NOW), 401);
+  assert.ok(await b.login(db, { role: "admin", password: "reset-again-2" }, NOW));
+  await b.applyAdminPasswordHash(db, undefined); // not set: nothing changes
+  assert.ok(await b.login(db, { role: "admin", password: "reset-again-2" }, NOW));
+});
+
+test("admin resets a barber's password and the barber is signed out", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { password: "marcus1" });
+  const old = (await b.login(db, { role: "barber", barber_id: 1, password: "marcus1" }, NOW)).token;
+  await expectHttp(b.updateBarber(db, marcus, 1, { password: "marcus2" }), 403); // barbers can't
+  await b.updateBarber(db, admin, 1, { password: "temp-pass-9" });
+  assert.equal(await b.verifyToken(db, `Bearer ${old}`, NOW), null);
+  await expectHttp(b.login(db, { role: "barber", barber_id: 1, password: "marcus1" }, NOW), 401);
+  assert.ok(await b.login(db, { role: "barber", barber_id: 1, password: "temp-pass-9" }, NOW));
+  // Leaving the password blank keeps it.
+  await b.updateBarber(db, admin, 1, { name: "Marcus" });
+  assert.ok(await b.login(db, { role: "barber", barber_id: 1, password: "temp-pass-9" }, NOW));
 });
 
 test("input validation and existing databases get new columns", async () => {

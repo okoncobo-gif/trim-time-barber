@@ -51,8 +51,9 @@ const smsSender: booking.SmsSender | null = TWILIO_ACCOUNT_SID && TWILIO_AUTH_TO
 console.log(smsSender ? "SMS: sending via Twilio" : "SMS: not configured, messages are logged only");
 
 // Email (password reset links): Resend when RESEND_API_KEY and EMAIL_FROM are
-// set. Without them, reset links are written to the server log only, which
-// only people with access to the Google Cloud project can read.
+// set. Without them there's no "Forgot password?": the admin resets barbers'
+// passwords in Manage Barbers, and the admin password is reset from Google
+// Cloud with ADMIN_PASSWORD_HASH (docs/LAUNCH-SETUP.md).
 const { RESEND_API_KEY, EMAIL_FROM } = process.env;
 const emailSender: booking.EmailSender | null = RESEND_API_KEY && EMAIL_FROM
   ? async (to, subject, text) => {
@@ -64,7 +65,7 @@ const emailSender: booking.EmailSender | null = RESEND_API_KEY && EMAIL_FROM
       if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
     }
   : null;
-console.log(emailSender ? "Email: sending via Resend" : "Email: not configured, reset links go to the server log only");
+console.log(emailSender ? "Email: sending via Resend" : "Email: not configured, so password reset by email is off");
 
 let delivering = false;
 const deliver = () => {
@@ -114,7 +115,9 @@ async function startServer() {
   });
 
   // Settings
-  app.get("/api/settings", handle(() => booking.getPublicSettings(db)));
+  // password_reset_email tells the sign-in screen whether to offer "Forgot password?".
+  const withEmailFlag = (settings: Record<string, string>) => ({ ...settings, password_reset_email: emailSender ? "1" : "" });
+  app.get("/api/settings", handle(async () => withEmailFlag(await booking.getPublicSettings(db))));
   // Shop policies, SMS terms and privacy policy (public pages).
   app.get("/api/policies", handle(() => booking.getPolicies(db)));
   // The same pages as plain HTML at their own addresses, readable without JavaScript.
@@ -128,7 +131,7 @@ async function startServer() {
       }
     });
   }
-  app.get("/api/settings/admin", handle(async req => booking.getAdminSettings(db, await userOf(req))));
+  app.get("/api/settings/admin", handle(async req => withEmailFlag(await booking.getAdminSettings(db, await userOf(req)))));
   app.post("/api/settings", handle(async req => booking.updateSetting(db, await userOf(req), req.body?.key, req.body?.value)));
 
   // Staff sign-in
@@ -138,6 +141,9 @@ async function startServer() {
     if (!user) throw new HttpError(401, "Please sign in");
     return user;
   }));
+
+  // The signed-in admin changes the admin password (answers with a new session token).
+  app.post("/api/auth/password", handle(async req => booking.changeAdminPassword(db, await userOf(req), req.body)));
 
   // Forgotten password: email a one-time reset link, then set a new password with it.
   app.post("/api/auth/forgot", handle(req => booking.requestPasswordReset(db, req.body, emailSender)));
