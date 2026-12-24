@@ -106,6 +106,8 @@ async function startServer() {
     next();
   });
   app.use("/api", (req, res, next) => {
+    // Staff data isn't kept in the browser's cache, so it can't be shown again after signing out.
+    res.set("Cache-Control", "no-store");
     if (Date.now() - lastJobRun > 60_000) void runJobs();
     next();
   });
@@ -141,6 +143,8 @@ async function startServer() {
     if (!user) throw new HttpError(401, "Please sign in");
     return user;
   }));
+  // Sign out: ends this session on the server, not just in the browser.
+  app.post("/api/auth/logout", handle(req => booking.logout(db, req.headers.authorization)));
 
   // The signed-in admin changes the admin password (answers with a new session token).
   app.post("/api/auth/password", handle(async req => booking.changeAdminPassword(db, await userOf(req), req.body)));
