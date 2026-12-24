@@ -791,3 +791,50 @@ test("policy pages show a notice instead of a generic name until the shop's name
     if (saved !== undefined) process.env.SHOP_NAME = saved;
   }
 });
+
+test("barbers can have several specialties, or all services", async () => {
+  const db = await setup();
+  const find = async (id: number) => (await b.listBarbers(db, admin)).find((x: any) => x.id === id);
+
+  // A barber saved with one specialty (as before this change) reads as a list of one.
+  const marcusBefore = await find(1);
+  assert.equal(marcusBefore.all_services, false);
+  assert.equal(marcusBefore.specialties.length, 1);
+  assert.equal(marcusBefore.specialty, marcusBefore.specialties[0]);
+
+  // Several, with blanks and repeats dropped.
+  const { id } = await b.createBarber(db, admin, { name: "Kim", specialties: ["Men's Haircut", " Beard  Trim ", "", "men's haircut"] });
+  let kim = await find(id);
+  assert.deepEqual(kim.specialties, ["Men's Haircut", "Beard Trim"]);
+  assert.equal(kim.specialty, "Men's Haircut, Beard Trim");
+  assert.equal(kim.all_services, false);
+
+  // All services.
+  await b.updateBarber(db, admin, id, { all_services: true });
+  kim = await find(id);
+  assert.equal(kim.all_services, true);
+  assert.deepEqual(kim.specialties, []);
+  assert.equal(kim.specialty, "All services");
+  assert.equal((await b.listBarbers(db, null)).find((x: any) => x.id === id).specialty, "All services"); // public list too
+
+  // Other changes leave specialties alone.
+  await b.updateBarber(db, admin, id, { phone: "555-777-0009" });
+  assert.equal((await find(id)).all_services, true);
+
+  // Back to a list; the older single-value form still works.
+  await b.updateBarber(db, admin, id, { all_services: false, specialties: ["Head Shave"] });
+  assert.deepEqual((await find(id)).specialties, ["Head Shave"]);
+  await b.updateBarber(db, admin, id, { specialty: "Hot Towel Shave" });
+  assert.deepEqual((await find(id)).specialties, ["Hot Towel Shave"]);
+
+  // At least one is needed, and each must be sensible.
+  await expectHttp(b.createBarber(db, admin, { name: "Lee" }), 400);
+  await expectHttp(b.createBarber(db, admin, { name: "Lee", specialties: [] }), 400);
+  await expectHttp(b.createBarber(db, admin, { name: "Lee", specialties: ["  "] }), 400);
+  await expectHttp(b.createBarber(db, admin, { name: "Lee", specialties: ["x".repeat(101)] }), 400);
+  await expectHttp(b.createBarber(db, admin, { name: "Lee", specialties: [5] }), 400);
+  await expectHttp(b.createBarber(db, admin, { name: "Lee", specialties: Array.from({ length: 21 }, (_, i) => `S${i}`) }), 400);
+  await expectHttp(b.updateBarber(db, admin, id, { all_services: false, specialties: [] }), 400);
+  await expectHttp(b.updateBarber(db, marcus, 1, { all_services: true }), 403);
+  assert.deepEqual((await find(id)).specialties, ["Hot Towel Shave"]);
+});
