@@ -1,5 +1,5 @@
 import {
-  Appointment, AvailableDays, Barber, Policies, BarberAvailability, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment,
+  Appointment, AvailableDays, Barber, CalendarLink, Policies, BarberAvailability, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment,
   SessionUser, SmsMessage,
 } from '../types';
 
@@ -77,6 +77,10 @@ export const appointmentService = {
   addTimeOff: (id: number, start_date: string, end_date: string, note: string) =>
     api<BarberAvailability>('POST', `/api/barbers/${id}/time-off`, { start_date, end_date, note }),
   removeTimeOff: (id: number, timeOffId: number) => api<BarberAvailability>('DELETE', `/api/barbers/${id}/time-off/${timeOffId}`),
+
+  // Calendar link (barber: own; admin: anyone). A reset stops the old link working.
+  getCalendarLink: (id: number) => api<CalendarLink>('GET', `/api/barbers/${id}/calendar`),
+  resetCalendarLink: (id: number) => api<CalendarLink>('POST', `/api/barbers/${id}/calendar/reset`),
 
   // Staff
   getAll: () => api<Appointment[]>('GET', '/api/appointments'),

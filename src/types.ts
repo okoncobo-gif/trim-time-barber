@@ -22,6 +22,12 @@ export interface TimeOff {
   note: string | null;
 }
 
+// A barber's private calendar link (TT-040): the path of their feed on this site.
+export interface CalendarLink {
+  barber_id: number;
+  path: string;
+}
+
 export interface BarberAvailability {
   barber_id: number;
   schedule: WeeklySchedule;
