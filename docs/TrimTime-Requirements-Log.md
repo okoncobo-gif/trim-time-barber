@@ -95,6 +95,7 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 - **TT-043 Pick a service first:** customers choose the service, then see only barbers who offer it (barbers with All services always show). Bookings would record the service.
 - **TT-044 Loading flash:** the booking page briefly shows "Online booking isn't open yet" before the barber list loads.
 - **TT-045 Two-way calendar sync with iCloud:** only if wanted. Bigger build than today's one-way link (TT-040).
+- **TT-046 Link the awaiting-approval count:** tapping "N awaiting approval" at the top of the Appointment Manager (or a barber's Your Bookings page) jumps to the bookings list and shows only bookings awaiting approval, with a way back to all. Owner request 2026-12-25.
 - **Open questions Q10 to Q15:** premium window, booking window, premium on days off, premium fee, time-off clashes, paying online.
 
 ## Change history
@@ -116,4 +117,5 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-24 | Fix: the booking page went blank after choosing a barber | #16 |
 | 2026-12-24 | Barber calendar link: each barber's bookings in Apple Calendar (or Google, Outlook) through a private subscription link on their staff page, with setup steps; cancelled bookings drop off; barber or admin can make a new link | #17 |
 | 2026-12-24 | Text opt-in on the booking form is easier to see: its own "Get text updates (optional)" panel with a larger box, green when on. One reminder before booking without texts. Consent wording, links and the unchecked default are unchanged | #18 |
-| 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | this PR |
+| 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | #19 |
+| 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | this PR |
