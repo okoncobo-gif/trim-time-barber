@@ -178,6 +178,18 @@ test("reminder text links to the booking; the link confirms without code or phon
     await expectHttp(b.lookupAppointment(db, app.ref, undefined, dayBefore), 404); // code alone isn't enough
     await expectHttp(b.lookupAppointment(db, link, "", dayBefore), 404); // a link isn't a code
     assert.equal((await b.confirmAttendance(db, link, undefined, dayBefore)).customer_confirmed, true);
+
+    // Signatures are base64url, so some contain "-": those links must work too.
+    const id = await idOf(db, app.ref);
+    let withDash = 0;
+    for (let i = 0; i < 40; i++) {
+      await db.run("UPDATE settings SET value = ? WHERE key = 'session_secret'", `test-secret-${i}`);
+      (db as any).settingsCache = undefined;
+      const l = (await b.bookingLink(db, { id, ref: app.ref })).split("?b=")[1];
+      if (l.split("-").length > 2) withDash++;
+      assert.equal((await b.lookupAppointment(db, l, undefined, dayBefore)).ref, app.ref);
+    }
+    assert.ok(withDash > 0, "no signature with a dash was tried");
   } finally {
     delete process.env.PUBLIC_URL;
   }
