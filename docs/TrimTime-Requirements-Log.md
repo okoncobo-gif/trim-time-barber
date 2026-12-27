@@ -63,7 +63,7 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 ## Barber hours and shop hours (TT-047)
 - **Who decides:** each barber's own weekly hours (Barber Availability) decide which days and times customers can book with them. The shop's "Opening Hours" is display text on the booking page; it never opens or closes times. A barber who works Mondays is bookable on Mondays even though the shop text says Tue to Sat.
 - **What customers see:** the shop's opening hours, with a line that some barbers take bookings outside them. After picking a barber, their own hours show under the calendar, with "Each barber sets their own hours, so they can differ from the shop's opening hours."
-- **Premium:** times outside a barber's hours, 7 AM to 9 PM, on their working days, and Sundays all day, for barbers who accept premium (TT-037). Days with premium times only are purple on the calendar. Other days off stay closed (open decision Q12).
+- **Premium:** for barbers who accept premium: times outside their hours, 7 AM to 9 PM, on their working days, and 7 AM to 9 PM on the days off they tick for premium in Barber Availability (Sunday unless changed, as before, TT-037). Every premium request needs the barber's approval and the fee. Days with premium times only are purple on the calendar. Other days off stay closed. Answers Q12 (premium on days off: yes, days the barber chooses).
 - **Saving:** changes in Barber Availability count only after **Save availability**. The page says when there are unsaved changes and asks before switching barber.
 
 ## Barber calendar (TT-040)
@@ -75,7 +75,6 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 ## Open decisions
 - **Q10:** premium hours window.
 - **Q11:** default booking window.
-- **Q12:** premium requests on days off?
 - **Q13:** premium fee amount, and flat vs per barber.
 - **Q14:** what to do with bookings that clash with time off.
 - **Q15:** take the premium fee online?
@@ -102,7 +101,7 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 - **TT-044 Loading flash:** the booking page briefly shows "Online booking isn't open yet" before the barber list loads.
 - **TT-045 Two-way calendar sync with iCloud:** only if wanted. Bigger build than today's one-way link (TT-040).
 - **TT-046 Link the awaiting-approval count:** tapping "N awaiting approval" at the top of the Appointment Manager (or a barber's Your Bookings page) jumps to the bookings list and shows only bookings awaiting approval, with a way back to all. Owner request 2026-12-25.
-- **Open questions Q10 to Q15:** premium window, booking window, premium on days off, premium fee, time-off clashes, paying online.
+- **Open questions Q10, Q11, Q13 to Q15:** premium window, booking window, premium fee, time-off clashes, paying online.
 
 ## Change history
 | Date | Change | PR |
@@ -127,4 +126,4 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | #20 |
 | 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | #21, #22 |
 | 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed | #23 |
-| 2026-12-27 | Each barber's own hours shown under the booking calendar and in Manage Barbers, with a note that they can differ from the shop's opening hours; premium-only days (e.g. Sundays) marked purple on the calendar; Barber Availability warns about unsaved changes and before switching barber (TT-047) | this PR |
+| 2026-12-27 | Each barber's own hours shown under the booking calendar and in Manage Barbers, with a note that they can differ from the shop's opening hours; barbers choose which days off take premium requests (Sunday by default); premium-only days marked purple on the calendar; Barber Availability warns about unsaved changes and before switching barber (TT-047) | this PR |

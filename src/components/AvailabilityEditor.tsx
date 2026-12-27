@@ -28,6 +28,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
   const [schedule, setSchedule] = useState<WeeklySchedule>({});
   const [maxDays, setMaxDays] = useState(30);
   const [premium, setPremium] = useState(false);
+  const [premiumDays, setPremiumDays] = useState<number[]>([0]);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -40,6 +41,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
     setSchedule(d.schedule);
     setMaxDays(d.max_days_ahead);
     setPremium(d.accepts_premium);
+    setPremiumDays(d.premium_days ?? [0]);
   };
 
   useEffect(() => {
@@ -53,7 +55,10 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
   // TT-047: changes only count once saved, so say so clearly and don't drop them silently.
   const dirty = !!data && (
     JSON.stringify(normalised(schedule)) !== JSON.stringify(normalised(data.schedule))
-    || maxDays !== data.max_days_ahead || premium !== data.accepts_premium);
+    || maxDays !== data.max_days_ahead || premium !== data.accepts_premium
+    || [...premiumDays].sort().join() !== [...(data.premium_days ?? [0])].sort().join());
+  const togglePremiumDay = (day: number, on: boolean) =>
+    setPremiumDays(ds => on ? [...new Set([...ds, day])] : ds.filter(d => d !== day));
   const barberName = barbers.find(b => b.id === barberId)?.name ?? 'this barber';
   const switchBarber = (id: number) => {
     if (dirty && !window.confirm(`You have unsaved changes for ${barberName}. Switch barber and lose them?`)) return;
@@ -66,7 +71,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
     setSaving(true);
     setNotice('');
     try {
-      load(await appointmentService.updateBarberAvailability(barberId, { schedule, max_days_ahead: maxDays, accepts_premium: premium }));
+      load(await appointmentService.updateBarberAvailability(barberId, { schedule, max_days_ahead: maxDays, accepts_premium: premium, premium_days: premiumDays }));
       setNotice('Saved. New bookings follow these hours; existing bookings are unchanged.');
       onSaved?.();
     } catch (e) { onError(e); } finally { setSaving(false); }
@@ -128,6 +133,11 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
                           {HOURS.slice(1).map(h => <option key={h} value={h}>{label(h)}</option>)}
                         </select>
                       </div>
+                    ) : premium ? (
+                      <label className="flex items-center gap-2 text-sm text-violet-800">
+                        <input type="checkbox" checked={premiumDays.includes(day)} onChange={e => togglePremiumDay(day, e.target.checked)} />
+                        Day off · take premium requests (7 AM–9 PM)
+                      </label>
                     ) : <span className="text-sm text-black/30">Day off</span>}
                   </div>
                 );
@@ -147,7 +157,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
               <input type="checkbox" className="mt-1" checked={premium} onChange={e => setPremium(e.target.checked)} />
               <span className="text-sm">
                 <span className="font-semibold">Accept premium requests</span><br />
-                <span className="text-black/50">Customers can request early (from 7 AM) or late (until 9 PM) times on your working days, at a premium fee. You approve each one.</span>
+                <span className="text-black/50">Customers can request early (from 7 AM) or late (until 9 PM) times on your working days, and any time from 7 AM to 9 PM on the days off you tick above, at a premium fee. You approve each one.</span>
               </span>
             </label>
           </div>

@@ -33,7 +33,7 @@ import {
 } from './types';
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
-import { hoursSummary } from './hours';
+import { hoursSummary, premiumOffDays } from './hours';
 import { CalendarLink } from './components/CalendarLink';
 import { BookingCalendar } from './components/BookingCalendar';
 import { SpecialtyPicker, specialtiesFromForm } from './components/SpecialtyPicker';
@@ -1267,7 +1267,8 @@ export default function App() {
                               {barber.specialty} · {barber.has_login ? 'Can sign in' : <span className="text-amber-700">No login yet — set a password</span>}
                               {' · '}{barber.phone ? barber.phone : <span className="text-amber-700">No mobile for SMS</span>}
                               {' · '}books {barber.max_days_ahead} days ahead{barber.accepts_premium ? ' · premium ✓' : ''}
-                              {barber.schedule && <><br />Hours: {hoursSummary(barber.schedule)}</>}
+                              {barber.schedule && <><br />Hours: {hoursSummary(barber.schedule)}
+                                {barber.accepts_premium && premiumOffDays(barber).length > 0 && <> · premium on days off: {premiumOffDays(barber).join(', ')}</>}</>}
                             </p>
                           </div>
                           <div className="flex items-center gap-2">
