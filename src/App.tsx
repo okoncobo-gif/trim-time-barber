@@ -33,6 +33,7 @@ import {
 } from './types';
 import { appointmentService, ApiError } from './services/appointmentService';
 import { AvailabilityEditor } from './components/AvailabilityEditor';
+import { hoursSummary } from './hours';
 import { CalendarLink } from './components/CalendarLink';
 import { BookingCalendar } from './components/BookingCalendar';
 import { SpecialtyPicker, specialtiesFromForm } from './components/SpecialtyPicker';
@@ -840,6 +841,7 @@ export default function App() {
                     <div>
                       <p className="text-sm font-semibold uppercase tracking-wider text-black/40">Opening Hours</p>
                       <p className="font-medium">{settings.opening_hours}</p>
+                      <p className="text-xs text-black/40">Some barbers take bookings outside these hours. Pick a barber to see theirs.</p>
                     </div>
                   </div>
                   {settings.shop_phone && (
@@ -947,7 +949,8 @@ export default function App() {
 
                       <div className="space-y-2">
                         <label className={labelClass}>Date</label>
-                        <BookingCalendar days={formBarber ? availableDays : null} value={formDate} onChange={setFormDate} loading={daysLoading} />
+                        <BookingCalendar days={formBarber ? availableDays : null} value={formDate} onChange={setFormDate} loading={daysLoading}
+                          barberName={barbers.find(b => String(b.id) === String(formBarber))?.name} premiumFee={settings.premium_fee} />
                       </div>
 
                       {daySlots && (
@@ -1264,6 +1267,7 @@ export default function App() {
                               {barber.specialty} · {barber.has_login ? 'Can sign in' : <span className="text-amber-700">No login yet — set a password</span>}
                               {' · '}{barber.phone ? barber.phone : <span className="text-amber-700">No mobile for SMS</span>}
                               {' · '}books {barber.max_days_ahead} days ahead{barber.accepts_premium ? ' · premium ✓' : ''}
+                              {barber.schedule && <><br />Hours: {hoursSummary(barber.schedule)}</>}
                             </p>
                           </div>
                           <div className="flex items-center gap-2">
@@ -1275,7 +1279,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <AvailabilityEditor barbers={barbers} ownBarberId={null} onError={handleStaffError} />
+                  <AvailabilityEditor barbers={barbers} ownBarberId={null} onError={handleStaffError} onSaved={fetchBarbers} />
                   <CalendarLink barbers={barbers} ownBarberId={null} onError={handleStaffError} />
 
                   <div className="flex items-center gap-3">

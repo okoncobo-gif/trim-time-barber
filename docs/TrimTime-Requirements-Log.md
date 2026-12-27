@@ -1,6 +1,6 @@
 # TrimTime — Requirements & Decisions Log
 
-Working notes for the BRD. Ticket IDs refer to `TrimTime-Tracker.xlsx`. Last updated 2026-12-24.
+Working notes for the BRD. Ticket IDs refer to `TrimTime-Tracker.xlsx`. Last updated 2026-12-27.
 
 **Status: MVP live since 2026-12-24** for Most Faded Barbershop, on the Cloud Run address (a shop-named address is post-MVP). The owner's test booking worked end to end that day: the barber got the new booking text and the customer got the "pending barber confirmation" text. What shipped is in the change history below; what comes next is under Post-MVP follow-ups.
 
@@ -59,6 +59,12 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 - **Provider:** Twilio. Texts are logged but not sent until keys are configured (TT-027). US registration is also required (TT-029).
 - **Barber and admin phones:** optional; with none set, no text is sent to that person.
 - **Customer opt-in:** an unchecked, optional "Get text updates" box on the booking form, with the consent wording and links to the terms, text message terms and privacy policy. Booking works without it. If the customer presses Book without ticking it, they see one reminder ("You won't get a confirmation or reminder text") with **Add text updates**, which takes them to the box to tick themselves, or **Book without texts**.
+
+## Barber hours and shop hours (TT-047)
+- **Who decides:** each barber's own weekly hours (Barber Availability) decide which days and times customers can book with them. The shop's "Opening Hours" is display text on the booking page; it never opens or closes times. A barber who works Mondays is bookable on Mondays even though the shop text says Tue to Sat.
+- **What customers see:** the shop's opening hours, with a line that some barbers take bookings outside them. After picking a barber, their own hours show under the calendar, with "Each barber sets their own hours, so they can differ from the shop's opening hours."
+- **Premium:** times outside a barber's hours, 7 AM to 9 PM, on their working days, and Sundays all day, for barbers who accept premium (TT-037). Days with premium times only are purple on the calendar. Other days off stay closed (open decision Q12).
+- **Saving:** changes in Barber Availability count only after **Save availability**. The page says when there are unsaved changes and asks before switching barber.
 
 ## Barber calendar (TT-040)
 - **What:** each barber has a private calendar link on their staff page. Apple Calendar (also Google Calendar or Outlook) subscribes to it, and their bookings show up there and update by themselves.
@@ -120,4 +126,5 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | #19 |
 | 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | #20 |
 | 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | #21, #22 |
-| 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed | this PR |
+| 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed | #23 |
+| 2026-12-27 | Each barber's own hours shown under the booking calendar and in Manage Barbers, with a note that they can differ from the shop's opening hours; premium-only days (e.g. Sundays) marked purple on the calendar; Barber Availability warns about unsaved changes and before switching barber (TT-047) | this PR |

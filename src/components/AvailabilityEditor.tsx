@@ -11,14 +11,17 @@ const label = (t: string) => {
   const h = Number(t.slice(0, 2));
   return `${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'}`;
 };
+// Same schedule, written the same way, so "unsaved changes" isn't fooled by key order.
+const normalised = (s: WeeklySchedule) => [0, 1, 2, 3, 4, 5, 6].map(d => s[String(d)] ? `${s[String(d)]!.start}-${s[String(d)]!.end}` : null);
 const select = 'px-2 py-1.5 rounded-lg border border-black/10 bg-white text-sm disabled:opacity-40';
 
 // Weekly hours, booking window, premium opt-in and time off for one barber.
 // Barbers see their own; the admin can pick any barber.
-export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
+export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
   barbers: Barber[];
   ownBarberId: number | null; // null = admin
   onError: (e: unknown) => void;
+  onSaved?: () => void;
 }) {
   const [barberId, setBarberId] = useState<number | null>(ownBarberId ?? barbers[0]?.id ?? null);
   const [data, setData] = useState<BarberAvailability | null>(null);
@@ -47,6 +50,16 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
 
   if (barberId === null) return null;
 
+  // TT-047: changes only count once saved, so say so clearly and don't drop them silently.
+  const dirty = !!data && (
+    JSON.stringify(normalised(schedule)) !== JSON.stringify(normalised(data.schedule))
+    || maxDays !== data.max_days_ahead || premium !== data.accepts_premium);
+  const barberName = barbers.find(b => b.id === barberId)?.name ?? 'this barber';
+  const switchBarber = (id: number) => {
+    if (dirty && !window.confirm(`You have unsaved changes for ${barberName}. Switch barber and lose them?`)) return;
+    setBarberId(id);
+  };
+
   const setDay = (day: number, value: WeeklySchedule[string]) => setSchedule(s => ({ ...s, [String(day)]: value }));
 
   const save = async () => {
@@ -55,6 +68,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
     try {
       load(await appointmentService.updateBarberAvailability(barberId, { schedule, max_days_ahead: maxDays, accepts_premium: premium }));
       setNotice('Saved. New bookings follow these hours; existing bookings are unchanged.');
+      onSaved?.();
     } catch (e) { onError(e); } finally { setSaving(false); }
   };
 
@@ -84,7 +98,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
           <h2 className="text-xl font-serif">{ownBarberId ? 'My Availability' : 'Barber Availability'}</h2>
         </div>
         {ownBarberId === null && (
-          <select value={barberId} onChange={e => setBarberId(Number(e.target.value))} className={select}>
+          <select value={barberId} onChange={e => switchBarber(Number(e.target.value))} className={select} aria-label="Barber">
             {barbers.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
         )}
@@ -93,7 +107,8 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
       {data && (
         <>
           <div className="space-y-2">
-            <p className="text-xs font-bold uppercase tracking-widest text-black/40">Weekly hours</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-black/40">Weekly hours{ownBarberId === null ? ` · ${barberName}` : ''}</p>
+            <p className="text-xs text-black/40">These hours decide which days and times customers can book with {ownBarberId === null ? barberName : 'you'}, even when they differ from the shop's opening hours.</p>
             <div className="divide-y divide-black/5 rounded-xl border border-black/5">
               {DAY_ORDER.map(day => {
                 const hours = schedule[String(day)];
@@ -137,9 +152,12 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
             </label>
           </div>
 
-          <button onClick={save} disabled={saving} className="bg-black text-white px-6 py-3 rounded-xl font-semibold hover:bg-black/90 transition-all flex items-center gap-2 disabled:opacity-50">
-            <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save availability'}
-          </button>
+          <div className="flex items-center gap-3 flex-wrap">
+            <button onClick={save} disabled={saving} className="bg-black text-white px-6 py-3 rounded-xl font-semibold hover:bg-black/90 transition-all flex items-center gap-2 disabled:opacity-50">
+              <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save availability'}
+            </button>
+            {dirty && <p className="text-sm font-semibold text-amber-700">Unsaved changes. Customers won't see them until you save.</p>}
+          </div>
 
           <div className="space-y-2">
             <p className="text-xs font-bold uppercase tracking-widest text-black/40">Time off</p>

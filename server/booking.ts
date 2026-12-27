@@ -944,10 +944,19 @@ export async function getAvailableDays(db: Db, barberId: unknown, now = Date.now
   const maxDate = addDays(today, maxDaysOf(barber));
   const ctx = await slotContext(db, barber, today, maxDate);
   const open: string[] = [];
+  const premiumOnly: string[] = [];
   for (let d = today; d <= maxDate; d = addDays(d, 1)) {
-    if (openSlots(ctx, d, now).slots.length) open.push(d);
+    const { slots } = openSlots(ctx, d, now);
+    if (!slots.length) continue;
+    open.push(d);
+    // TT-047: days with only premium times (e.g. a Sunday off) are marked on the calendar.
+    if (slots.every(s => s.kind === "premium")) premiumOnly.push(d);
   }
-  return { barber_id: barber.id, today, max_date: maxDate, max_days_ahead: maxDaysOf(barber), open_dates: open };
+  return {
+    barber_id: barber.id, today, max_date: maxDate, max_days_ahead: maxDaysOf(barber), open_dates: open,
+    premium_dates: premiumOnly,
+    schedule: scheduleOf(barber), // the barber's own weekly hours, shown under the calendar
+  };
 }
 
 // Weekly hours, booking horizon and premium opt-in. Barbers edit their own; admin edits anyone's.
@@ -1360,6 +1369,7 @@ export async function listBarbers(db: Db, user: SessionUser | null) {
     const out: any = {
       id: b.id, name: b.name, specialty: specialtyLabel(b.specialty), ...specialtiesOf(b.specialty),
       max_days_ahead: maxDaysOf(b), accepts_premium: !!b.accepts_premium,
+      schedule: scheduleOf(b), // TT-047: weekly hours, shown in Manage Barbers
     };
     if (user?.role === "admin") { out.has_login = !!b.password_hash; out.phone = b.phone ?? null; out.email = b.email ?? null; }
     return out;
