@@ -30,7 +30,7 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 | Approval | manual (default) or auto-approve, set by the admin | Owner (TT-015) |
 | Unapproved bookings | approved automatically 1 hour before (not premium requests) | Owner Q6 (TT-026) |
 | Approval warning | sent to the barber and the admin 3 hours before, if the booking is still unapproved | Owner Q6, Q8 |
-| Attendance confirmation | customer confirms they're still coming within 24h of the appointment (SMS reminder) | Owner Q1, Q8 (TT-023) |
+| Attendance confirmation | customer confirms they're still coming within 24h of the appointment (SMS reminder). The reminder links straight to the booking with a **Yes, I'm still coming** button (needs `PUBLIC_URL`); staff then see "customer confirmed ✓" | Owner Q1, Q8 (TT-023) |
 | Customer doesn't confirm attendance | nothing happens; staff see "customer not confirmed yet" | Owner Q7 |
 | Moving a booking to another barber | the new barber must approve it; the customer is texted | Owner Q5 (TT-025) |
 | Rescheduling by a barber | the new time stays confirmed; the customer is texted and can cancel and rebook if it doesn't suit them | Owner Q9 |
@@ -118,4 +118,5 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-24 | Barber calendar link: each barber's bookings in Apple Calendar (or Google, Outlook) through a private subscription link on their staff page, with setup steps; cancelled bookings drop off; barber or admin can make a new link | #17 |
 | 2026-12-24 | Text opt-in on the booking form is easier to see: its own "Get text updates (optional)" panel with a larger box, green when on. One reminder before booking without texts. Consent wording, links and the unchecked default are unchanged | #18 |
 | 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | #19 |
-| 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | this PR |
+| 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | #20 |
+| 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | this PR |

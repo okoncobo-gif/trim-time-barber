@@ -109,6 +109,16 @@ sleep 30
 gcloud scheduler jobs describe trimtime-jobs --location=$REGION --format='value(lastAttemptTime,status)'
 ```
 
+### Web address for links in texts
+
+The reminder text links to the customer's booking so they can confirm in one tap. The app needs its own address for that:
+
+```bash
+gcloud run services update $SERVICE --region=$REGION --update-env-vars=PUBLIC_URL=$URL
+```
+
+Use the shop's own domain instead of `$URL` once it points at the app (TT-041).
+
 ## 3. Email: password reset links
 
 Post-MVP (TT-042). The plan is Brevo on the shop's own domain once it exists (TT-041). The steps below are for Resend, which the code supports today; Brevo needs a code change first.
@@ -162,7 +172,8 @@ Replace `https://YOUR-ADDRESS` with the site's final address.
 - **Sample messages** (exactly as the app sends them, with an example barber and date; texts start with the shorter name for texts if one is set):
   1. Most Faded Barbershop: We got your request for Sat, Jan 10, 2:00 PM with Chris. We'll text you when it's confirmed. Code K7Q2XM. Reply STOP to opt out.
   2. Most Faded Barbershop: Your appointment Sat, Jan 10, 2:00 PM with Chris is confirmed. See you soon!
-  3. Most Faded Barbershop: Reminder — Sat, Jan 10, 2:00 PM with Chris. Please confirm you're still coming: https://YOUR-ADDRESS → My Booking, code K7Q2XM.
+  3. Most Faded Barbershop: Reminder — Sat, Jan 10, 2:00 PM with Chris. Please confirm you're still coming: tap https://YOUR-ADDRESS/my-booking?b=K7Q2XM-a1B2c3D4e5F6g7H8
+     (Registered in Dec 2026 as "https://YOUR-ADDRESS → My Booking, code K7Q2XM". Since Dec 26 the link opens the booking directly; same purpose and site.)
   4. Most Faded Barbershop: Your appointment Sat, Jan 10, 2:00 PM has been moved to Sam. Code K7Q2XM.
   5. Most Faded Barbershop: Sorry — your appointment Sat, Jan 10, 2:00 PM has been cancelled. Please book again or call the shop.
 - **Opt-out, help:** STOP and HELP are handled by Twilio's built-in opt-out on the number.
@@ -184,7 +195,7 @@ Change it in the app (Settings → **Change admin password**), or set or reset i
 | `DATABASE_URL` | secret | Bookings are kept in the container and lost on every deploy |
 | `JOB_TOKEN` | secret | Reminders and auto-approval run only when someone uses the app |
 | `RESEND_API_KEY`, `EMAIL_FROM` | secret, variable | No "Forgot password?": the admin resets barbers' passwords, and the admin password is reset from Google Cloud |
-| `PUBLIC_URL` | variable | Reset links can't be emailed; texts leave out the web address |
+| `PUBLIC_URL` | variable | Reminder texts have no confirm link (they say to enter the code under My Booking); reset links can't be emailed |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | variable, secret, variable | Texts are logged in the dashboard but not sent |
 | `ADMIN_PASSWORD_HASH` | variable (optional) | Admin password is `admin` until changed in Settings or set from Cloud Shell ([ADMIN-PASSWORD.md](ADMIN-PASSWORD.md)) |
 | `ADMIN_PASSWORD` | variable (optional, older) | Plain-text admin password used until one is set in the app; prefer `ADMIN_PASSWORD_HASH` |
