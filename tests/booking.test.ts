@@ -291,6 +291,43 @@ test("SMS delivery: logged as not_sent without Twilio; sent/failed with a sender
   await b.deliverQueued(db, async () => { throw new Error("boom"); });
   assert.equal((await msgs(db))[0].status, "failed");
   assert.equal(b.toE164("+44 20 7946 0958"), "+442079460958");
+});
+
+test("a send cut off midway is retried once after 10 minutes, then marked failed", async () => {
+  const db = await setup();
+  const sent: string[] = [];
+  const sender = async (to: string) => { sent.push(to); };
+  const status = async (id: number) => (await msgs(db)).find((m: any) => m.id === id).status;
+  // A text whose send was cut off: left 'sending'.
+  const stuckText = async (time: string, sendingAt: string | null, error: string | null) => {
+    await book(db, { time });
+    const id = (await msgs(db))[0].id;
+    await db.run("UPDATE messages SET status = CASE WHEN id = ? THEN 'sending' ELSE 'not_sent' END, sending_at = ?, error = ? WHERE status = 'queued'",
+      id, sendingAt, error);
+    return id;
+  };
+  const at = new Date(NOW).toISOString();
+
+  const first = await stuckText("14:00", at, null);
+  await b.deliverQueued(db, sender, NOW + 5 * 60_000);
+  assert.equal(sent.length, 0); // too soon: it may still be sending
+  await b.deliverQueued(db, sender, NOW + 11 * 60_000);
+  assert.equal(sent.length, 1);
+  assert.equal(await status(first), "sent");
+
+  const second = await stuckText("15:00", at, "Retried after an interrupted send");
+  await b.deliverQueued(db, sender, NOW + 11 * 60_000);
+  assert.equal(sent.length, 1); // cut off twice: not sent again
+  assert.equal(await status(second), "failed");
+
+  const old = await stuckText("16:00", null, null);
+  await b.deliverQueued(db, sender, NOW);
+  assert.equal(sent.length, 1); // from before send times were kept: not resent late
+  assert.equal(await status(old), "failed");
+});
+
+test("SMS log is admin only", async () => {
+  const db = await setup();
   await expectHttp(b.listMessages(db, marcus), 403);
 });
 

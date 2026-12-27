@@ -222,6 +222,9 @@ async function startServer() {
       return;
     }
     await runJobs();
+    // Send the texts before answering: once it has answered, Cloud Run can
+    // pause the app before a background send finishes.
+    try { await booking.deliverQueued(db, smsSender); } catch (err) { console.error("SMS delivery failed", err); }
     res.json({ success: true });
   });
 
