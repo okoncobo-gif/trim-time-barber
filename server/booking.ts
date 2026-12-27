@@ -1109,7 +1109,11 @@ async function findByRefAndPhone(db: Db, ref: unknown, phone: unknown) {
 }
 
 async function findByLink(db: Db, link: unknown) {
-  const [ref, sig] = typeof link === "string" ? link.trim().split("-") : [];
+  // Split at the first dash only: codes have none, but the signature can.
+  const text = typeof link === "string" ? link.trim() : "";
+  const dash = text.indexOf("-");
+  const ref = dash > 0 ? text.slice(0, dash) : "";
+  const sig = dash > 0 ? text.slice(dash + 1) : "";
   const app = ref && sig ? await db.get(`${SELECT_APPOINTMENTS} WHERE a.ref = ?`, ref.toUpperCase()) : undefined;
   if (!app || !sameText(sig, await bookingLinkSig(db, app))) {
     throw new HttpError(404, "This booking link doesn't work. Enter your booking code and phone number instead.");
