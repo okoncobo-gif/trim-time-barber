@@ -27,6 +27,7 @@ import {
   UserCheck,
   MapPin,
   Store,
+  Star,
 } from 'lucide-react';
 import {
   Appointment, AppointmentStatus, AvailableDays, Barber, BarberRemovalAction, CustomerBooking, DaySlots, NewAppointment, SessionUser, SmsMessage,
@@ -960,6 +961,9 @@ export default function App() {
                             <p className="text-sm text-black/50">{daySlots.message || 'No times available on this day.'}</p>
                           ) : (
                             <>
+                              {daySlots.slots.some(x => x.kind === 'normal') && daySlots.slots.some(x => x.kind === 'premium') && (
+                                <p className="text-xs font-semibold text-black/50">Standard times</p>
+                              )}
                               <div className="grid grid-cols-3 gap-2">
                                 {daySlots.slots.filter(x => x.kind === 'normal').map(x => (
                                   <button type="button" key={x.time} onClick={() => setFormTime(x.time)}
@@ -969,13 +973,19 @@ export default function App() {
                                 ))}
                               </div>
                               {daySlots.slots.some(x => x.kind === 'premium') && (
-                                <div className="space-y-2">
-                                  <p className="text-xs font-semibold text-violet-700">Premium times, outside normal hours (+${daySlots.premium_fee}). Your barber has to accept.</p>
+                                <div className="space-y-2 rounded-xl border border-violet-200 bg-violet-50/60 p-3">
+                                  <p className="flex items-center gap-1.5 text-sm font-semibold text-violet-800">
+                                    <Star className="w-4 h-4 fill-violet-600 text-violet-600" /> Premium times
+                                    <span className="ml-auto rounded-full bg-violet-700 px-2 py-0.5 text-xs font-bold text-white">+${daySlots.premium_fee} each</span>
+                                  </p>
+                                  <p className="text-xs text-violet-700">Outside your barber's regular hours. The fee is paid at the shop, and your barber has to accept the request.</p>
                                   <div className="grid grid-cols-3 gap-2">
                                     {daySlots.slots.filter(x => x.kind === 'premium').map(x => (
                                       <button type="button" key={x.time} onClick={() => setFormTime(x.time)}
-                                        className={`py-3 rounded-xl text-sm font-semibold border transition-all ${formTime === x.time ? 'bg-violet-700 text-white border-violet-700' : 'border-violet-200 text-violet-800 hover:bg-violet-50'}`}>
-                                        {slotLabel(x.time)}
+                                        aria-label={`${slotLabel(x.time)}, premium, plus $${daySlots.premium_fee}`}
+                                        className={`py-2 rounded-xl text-sm font-semibold border-2 transition-all flex flex-col items-center leading-tight ${formTime === x.time ? 'bg-violet-700 text-white border-violet-700' : 'bg-white border-violet-300 text-violet-800 hover:bg-violet-100'}`}>
+                                        <span className="flex items-center gap-1"><Star className={`w-3 h-3 ${formTime === x.time ? 'fill-white' : 'fill-violet-600 text-violet-600'}`} />{slotLabel(x.time)}</span>
+                                        <span className={`text-[10px] font-bold uppercase tracking-wider ${formTime === x.time ? 'text-white/80' : 'text-violet-600'}`}>Premium +${daySlots.premium_fee}</span>
                                       </button>
                                     ))}
                                   </div>
