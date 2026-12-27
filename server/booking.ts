@@ -193,6 +193,7 @@ export async function initDb(db: Db) {
   await addColumnIfMissing(db, "barbers", "schedule", "TEXT");                  // JSON WeeklySchedule; NULL = default
   await addColumnIfMissing(db, "barbers", "max_days_ahead", "INTEGER");         // NULL = default (30)
   await addColumnIfMissing(db, "barbers", "accepts_premium", "INTEGER DEFAULT 0");
+  await addColumnIfMissing(db, "barbers", "premium_days", "TEXT");              // TT-047: JSON weekdays off open for premium; NULL = Sunday only
   await addColumnIfMissing(db, "barbers", "calendar_token", "TEXT");            // secret in the barber's calendar link; NULL = none yet
   await addColumnIfMissing(db, "appointments", "ref", "TEXT");
   await addColumnIfMissing(db, "appointments", "cancelled_by", "TEXT");
@@ -243,7 +244,7 @@ export async function initDb(db: Db) {
     for (const [name, specialty] of SAMPLE_BARBERS) {
       await db.run(`DELETE FROM barbers WHERE name = ? AND specialty = ?
         AND password_hash IS NULL AND phone IS NULL AND email IS NULL AND schedule IS NULL AND max_days_ahead IS NULL
-        AND COALESCE(accepts_premium, 0) = 0
+        AND COALESCE(accepts_premium, 0) = 0 AND premium_days IS NULL
         AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.barber_id = barbers.id)
         AND NOT EXISTS (SELECT 1 FROM time_off t WHERE t.barber_id = barbers.id)`, name, specialty);
     }
@@ -853,6 +854,15 @@ function scheduleOf(barber: any): WeeklySchedule {
   try { return { ...DEFAULT_SCHEDULE, ...JSON.parse(barber.schedule) }; } catch { return DEFAULT_SCHEDULE; }
 }
 const maxDaysOf = (barber: any) => barber?.max_days_ahead ?? DEFAULT_MAX_DAYS_AHEAD;
+// TT-047: which days off a barber opens for premium requests (weekday numbers,
+// 0 = Sunday). NULL keeps the earlier rule (TT-037): Sundays only.
+function premiumDaysOf(barber: any): number[] {
+  if (!barber?.premium_days) return [SUNDAY];
+  try {
+    const days = JSON.parse(barber.premium_days);
+    return Array.isArray(days) ? days.filter((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) : [SUNDAY];
+  } catch { return [SUNDAY]; }
+}
 
 // Everything needed to work out one barber's open times over a date range,
 // read in a few queries so the calendar doesn't need one query per slot.
@@ -884,9 +894,10 @@ async function slotContext(db: Db, barber: any, from: string, to: string, except
 
 // What kind of slot this is for the barber: 'normal' (within weekly hours),
 // 'premium' (outside them, inside the premium window, barber opted in), or
-// null with a reason. TT-037: barbers who accept premium requests can also be
-// requested on Sundays, when Sunday isn't one of their working days; the whole
-// premium window (7 AM to 9 PM) is premium then. Other days off stay closed.
+// null with a reason. TT-037/TT-047: barbers who accept premium requests can also
+// be requested on the days off they choose for it (Sundays unless they changed
+// it); the whole premium window (7 AM to 9 PM) is premium then. Other days off
+// stay closed.
 function slotKind(ctx: SlotContext, date: string, time: string): { kind: "normal" | "premium" | null; reason?: string } {
   const { barber } = ctx;
   if (ctx.timeOff.some(t => t.start_date <= date && t.end_date >= date)) return { kind: null, reason: `${barber.name} is off that day` };
@@ -894,7 +905,7 @@ function slotKind(ctx: SlotContext, date: string, time: string): { kind: "normal
   const hours = scheduleOf(barber)[String(day)];
   const inPremiumWindow = !!barber.accepts_premium && time >= ctx.premiumStart && time < ctx.premiumEnd;
   if (!hours) {
-    if (day === SUNDAY && inPremiumWindow) return { kind: "premium" };
+    if (inPremiumWindow && premiumDaysOf(barber).includes(day)) return { kind: "premium" };
     return { kind: null, reason: `${barber.name} doesn't work that day` };
   }
   if (time >= hours.start && time < hours.end) return { kind: "normal" };
@@ -944,10 +955,19 @@ export async function getAvailableDays(db: Db, barberId: unknown, now = Date.now
   const maxDate = addDays(today, maxDaysOf(barber));
   const ctx = await slotContext(db, barber, today, maxDate);
   const open: string[] = [];
+  const premiumOnly: string[] = [];
   for (let d = today; d <= maxDate; d = addDays(d, 1)) {
-    if (openSlots(ctx, d, now).slots.length) open.push(d);
+    const { slots } = openSlots(ctx, d, now);
+    if (!slots.length) continue;
+    open.push(d);
+    // TT-047: days with only premium times (e.g. a Sunday off) are marked on the calendar.
+    if (slots.every(s => s.kind === "premium")) premiumOnly.push(d);
   }
-  return { barber_id: barber.id, today, max_date: maxDate, max_days_ahead: maxDaysOf(barber), open_dates: open };
+  return {
+    barber_id: barber.id, today, max_date: maxDate, max_days_ahead: maxDaysOf(barber), open_dates: open,
+    premium_dates: premiumOnly,
+    schedule: scheduleOf(barber), // the barber's own weekly hours, shown under the calendar
+  };
 }
 
 // Weekly hours, booking horizon and premium opt-in. Barbers edit their own; admin edits anyone's.
@@ -966,6 +986,7 @@ export async function getBarberAvailability(db: Db, user: SessionUser | null, ba
     schedule: scheduleOf(barber),
     max_days_ahead: maxDaysOf(barber),
     accepts_premium: !!barber.accepts_premium,
+    premium_days: premiumDaysOf(barber),
     time_off: await db.all("SELECT * FROM time_off WHERE barber_id = ? ORDER BY start_date", barberId),
   };
 }
@@ -993,8 +1014,15 @@ export async function updateBarberAvailability(db: Db, user: SessionUser | null,
     if (!Number.isInteger(maxDays) || maxDays < 1 || maxDays > 365) throw new HttpError(400, "Booking window must be 1–365 days");
   }
   const premium = body?.accepts_premium !== undefined ? (body.accepts_premium ? 1 : 0) : (barber.accepts_premium ? 1 : 0);
-  await db.run("UPDATE barbers SET schedule = ?, max_days_ahead = ?, accepts_premium = ? WHERE id = ?",
-    JSON.stringify(schedule), maxDays, premium, barberId);
+  let premiumDays = premiumDaysOf(barber);
+  if (body?.premium_days !== undefined) {
+    if (!Array.isArray(body.premium_days) || !body.premium_days.every((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6)) {
+      throw new HttpError(400, "Premium days must be days of the week");
+    }
+    premiumDays = [...new Set<number>(body.premium_days)].sort();
+  }
+  await db.run("UPDATE barbers SET schedule = ?, max_days_ahead = ?, accepts_premium = ?, premium_days = ? WHERE id = ?",
+    JSON.stringify(schedule), maxDays, premium, JSON.stringify(premiumDays), barberId);
   return getBarberAvailability(db, user, barberId);
 }
 
@@ -1360,6 +1388,8 @@ export async function listBarbers(db: Db, user: SessionUser | null) {
     const out: any = {
       id: b.id, name: b.name, specialty: specialtyLabel(b.specialty), ...specialtiesOf(b.specialty),
       max_days_ahead: maxDaysOf(b), accepts_premium: !!b.accepts_premium,
+      schedule: scheduleOf(b), // TT-047: weekly hours, shown in Manage Barbers
+      premium_days: premiumDaysOf(b),
     };
     if (user?.role === "admin") { out.has_login = !!b.password_hash; out.phone = b.phone ?? null; out.email = b.email ?? null; }
     return out;

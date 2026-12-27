@@ -5,6 +5,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { AvailableDays } from '../types';
+import { hoursSummary } from '../hours';
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -15,11 +16,13 @@ const shiftMonth = (month: string, n: number) => {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 };
 
-export function BookingCalendar({ days, value, onChange, loading }: {
+export function BookingCalendar({ days, value, onChange, loading, barberName, premiumFee }: {
   days: AvailableDays | null;
   value: string;
   onChange: (date: string) => void;
   loading?: boolean;
+  barberName?: string;
+  premiumFee?: string;
 }) {
   const [shownMonth, setMonth] = useState(days ? monthOf(value || days.open_dates[0] || days.today) : '');
   useEffect(() => {
@@ -41,6 +44,8 @@ export function BookingCalendar({ days, value, onChange, loading }: {
   // empty month makes Array(NaN) throw and the whole page goes blank.
   const month = shownMonth || monthOf(value || days.open_dates[0] || days.today);
   const open = new Set(days.open_dates);
+  const premiumOnly = new Set(days.premium_dates ?? []);
+  const hours = hoursSummary(days.schedule);
   const [y, m] = month.split('-').map(Number);
   const firstWeekday = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -64,13 +69,16 @@ export function BookingCalendar({ days, value, onChange, loading }: {
         {cells.map((date, i) => {
           if (!date) return <div key={`blank-${i}`} />;
           const available = open.has(date);
+          const premium = available && premiumOnly.has(date);
           const selected = date === value;
           return (
             <button
               type="button" key={date} disabled={!available} onClick={() => onChange(date)}
-              aria-label={date} aria-pressed={selected}
+              aria-label={premium ? `${date} (premium only)` : date} aria-pressed={selected}
+              title={premium ? 'Premium times only' : undefined}
               className={`py-2 rounded-lg text-sm font-medium transition-all ${
-                selected ? 'bg-black text-white'
+                selected ? (premium ? 'bg-violet-700 text-white' : 'bg-black text-white')
+                : premium ? 'text-violet-800 bg-violet-50 hover:bg-violet-100'
                 : available ? 'hover:bg-black/10'
                 : 'text-black/20 line-through cursor-not-allowed'}`}
             >
@@ -79,6 +87,15 @@ export function BookingCalendar({ days, value, onChange, loading }: {
           );
         })}
       </div>
+      {hours && (
+        <p className="text-xs text-black/60">
+          <span className="font-semibold">{barberName ? `${barberName}'s hours` : 'Hours'}:</span> {hours}.{' '}
+          <span className="text-black/40">Each barber sets their own hours, so they can differ from the shop's opening hours.</span>
+        </p>
+      )}
+      {premiumOnly.size > 0 && (
+        <p className="text-xs text-violet-700">Purple days have premium times only{premiumFee ? ` (+$${premiumFee})` : ''}. Your barber has to accept.</p>
+      )}
       <p className="text-xs text-black/40">Bookable up to {days.max_days_ahead} days ahead. Greyed-out days have no open times.</p>
     </div>
   );

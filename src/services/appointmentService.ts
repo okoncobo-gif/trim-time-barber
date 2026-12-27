@@ -76,7 +76,7 @@ export const appointmentService = {
 
   // Barber availability (barber: own; admin: anyone)
   getBarberAvailability: (id: number) => api<BarberAvailability>('GET', `/api/barbers/${id}/availability`),
-  updateBarberAvailability: (id: number, updates: Partial<Pick<BarberAvailability, 'schedule' | 'max_days_ahead' | 'accepts_premium'>>) =>
+  updateBarberAvailability: (id: number, updates: Partial<Pick<BarberAvailability, 'schedule' | 'max_days_ahead' | 'accepts_premium' | 'premium_days'>>) =>
     api<BarberAvailability>('PUT', `/api/barbers/${id}/availability`, updates),
   addTimeOff: (id: number, start_date: string, end_date: string, note: string) =>
     api<BarberAvailability>('POST', `/api/barbers/${id}/time-off`, { start_date, end_date, note }),

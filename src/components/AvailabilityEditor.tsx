@@ -11,20 +11,24 @@ const label = (t: string) => {
   const h = Number(t.slice(0, 2));
   return `${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'}`;
 };
+// Same schedule, written the same way, so "unsaved changes" isn't fooled by key order.
+const normalised = (s: WeeklySchedule) => [0, 1, 2, 3, 4, 5, 6].map(d => s[String(d)] ? `${s[String(d)]!.start}-${s[String(d)]!.end}` : null);
 const select = 'px-2 py-1.5 rounded-lg border border-black/10 bg-white text-sm disabled:opacity-40';
 
 // Weekly hours, booking window, premium opt-in and time off for one barber.
 // Barbers see their own; the admin can pick any barber.
-export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
+export function AvailabilityEditor({ barbers, ownBarberId, onError, onSaved }: {
   barbers: Barber[];
   ownBarberId: number | null; // null = admin
   onError: (e: unknown) => void;
+  onSaved?: () => void;
 }) {
   const [barberId, setBarberId] = useState<number | null>(ownBarberId ?? barbers[0]?.id ?? null);
   const [data, setData] = useState<BarberAvailability | null>(null);
   const [schedule, setSchedule] = useState<WeeklySchedule>({});
   const [maxDays, setMaxDays] = useState(30);
   const [premium, setPremium] = useState(false);
+  const [premiumDays, setPremiumDays] = useState<number[]>([0]);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -37,6 +41,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
     setSchedule(d.schedule);
     setMaxDays(d.max_days_ahead);
     setPremium(d.accepts_premium);
+    setPremiumDays(d.premium_days ?? [0]);
   };
 
   useEffect(() => {
@@ -47,14 +52,28 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
 
   if (barberId === null) return null;
 
+  // TT-047: changes only count once saved, so say so clearly and don't drop them silently.
+  const dirty = !!data && (
+    JSON.stringify(normalised(schedule)) !== JSON.stringify(normalised(data.schedule))
+    || maxDays !== data.max_days_ahead || premium !== data.accepts_premium
+    || [...premiumDays].sort().join() !== [...(data.premium_days ?? [0])].sort().join());
+  const togglePremiumDay = (day: number, on: boolean) =>
+    setPremiumDays(ds => on ? [...new Set([...ds, day])] : ds.filter(d => d !== day));
+  const barberName = barbers.find(b => b.id === barberId)?.name ?? 'this barber';
+  const switchBarber = (id: number) => {
+    if (dirty && !window.confirm(`You have unsaved changes for ${barberName}. Switch barber and lose them?`)) return;
+    setBarberId(id);
+  };
+
   const setDay = (day: number, value: WeeklySchedule[string]) => setSchedule(s => ({ ...s, [String(day)]: value }));
 
   const save = async () => {
     setSaving(true);
     setNotice('');
     try {
-      load(await appointmentService.updateBarberAvailability(barberId, { schedule, max_days_ahead: maxDays, accepts_premium: premium }));
+      load(await appointmentService.updateBarberAvailability(barberId, { schedule, max_days_ahead: maxDays, accepts_premium: premium, premium_days: premiumDays }));
       setNotice('Saved. New bookings follow these hours; existing bookings are unchanged.');
+      onSaved?.();
     } catch (e) { onError(e); } finally { setSaving(false); }
   };
 
@@ -84,7 +103,7 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
           <h2 className="text-xl font-serif">{ownBarberId ? 'My Availability' : 'Barber Availability'}</h2>
         </div>
         {ownBarberId === null && (
-          <select value={barberId} onChange={e => setBarberId(Number(e.target.value))} className={select}>
+          <select value={barberId} onChange={e => switchBarber(Number(e.target.value))} className={select} aria-label="Barber">
             {barbers.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
         )}
@@ -93,7 +112,8 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
       {data && (
         <>
           <div className="space-y-2">
-            <p className="text-xs font-bold uppercase tracking-widest text-black/40">Weekly hours</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-black/40">Weekly hours{ownBarberId === null ? ` · ${barberName}` : ''}</p>
+            <p className="text-xs text-black/40">These hours decide which days and times customers can book with {ownBarberId === null ? barberName : 'you'}, even when they differ from the shop's opening hours.</p>
             <div className="divide-y divide-black/5 rounded-xl border border-black/5">
               {DAY_ORDER.map(day => {
                 const hours = schedule[String(day)];
@@ -113,6 +133,11 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
                           {HOURS.slice(1).map(h => <option key={h} value={h}>{label(h)}</option>)}
                         </select>
                       </div>
+                    ) : premium ? (
+                      <label className="flex items-center gap-2 text-sm text-violet-800">
+                        <input type="checkbox" checked={premiumDays.includes(day)} onChange={e => togglePremiumDay(day, e.target.checked)} />
+                        Day off · take premium requests (7 AM–9 PM)
+                      </label>
                     ) : <span className="text-sm text-black/30">Day off</span>}
                   </div>
                 );
@@ -132,14 +157,17 @@ export function AvailabilityEditor({ barbers, ownBarberId, onError }: {
               <input type="checkbox" className="mt-1" checked={premium} onChange={e => setPremium(e.target.checked)} />
               <span className="text-sm">
                 <span className="font-semibold">Accept premium requests</span><br />
-                <span className="text-black/50">Customers can request early (from 7 AM) or late (until 9 PM) times on your working days, at a premium fee. You approve each one.</span>
+                <span className="text-black/50">Customers can request early (from 7 AM) or late (until 9 PM) times on your working days, and any time from 7 AM to 9 PM on the days off you tick above, at a premium fee. You approve each one.</span>
               </span>
             </label>
           </div>
 
-          <button onClick={save} disabled={saving} className="bg-black text-white px-6 py-3 rounded-xl font-semibold hover:bg-black/90 transition-all flex items-center gap-2 disabled:opacity-50">
-            <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save availability'}
-          </button>
+          <div className="flex items-center gap-3 flex-wrap">
+            <button onClick={save} disabled={saving} className="bg-black text-white px-6 py-3 rounded-xl font-semibold hover:bg-black/90 transition-all flex items-center gap-2 disabled:opacity-50">
+              <Save className="w-4 h-4" /> {saving ? 'Saving...' : 'Save availability'}
+            </button>
+            {dirty && <p className="text-sm font-semibold text-amber-700">Unsaved changes. Customers won't see them until you save.</p>}
+          </div>
 
           <div className="space-y-2">
             <p className="text-xs font-bold uppercase tracking-widest text-black/40">Time off</p>

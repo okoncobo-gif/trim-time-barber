@@ -979,3 +979,43 @@ test("TT-040: each barber's private calendar link lists their bookings, without 
   await b.deleteBarber(db, admin, 1, { action: "cancel" }, NOW);
   await expectHttp(b.calendarFeed(db, tokenOf(fresh.path), NOW), 404);
 });
+
+test("TT-047: a barber's own working days open on their calendar, whatever the shop's opening hours say", async () => {
+  const db = await setup();
+  // Shop text says Tue–Sat; Marcus also works Mondays 10–2. Monday 2026-11-16 opens for him only.
+  await b.updateBarberAvailability(db, admin, 1, { schedule: { ...b.DEFAULT_SCHEDULE, "1": { start: "10:00", end: "14:00" } } });
+  const days = await b.getAvailableDays(db, 1, NOW);
+  assert.equal(days.open_dates.includes("2026-11-16"), true);
+  assert.deepEqual(days.schedule["1"], { start: "10:00", end: "14:00" });
+  assert.deepEqual((await b.getAvailability(db, 1, "2026-11-16", NOW)).slots.map((x: any) => x.time), ["10:00", "11:00", "12:00", "13:00"]);
+  assert.equal((await b.getAvailableDays(db, 2, NOW)).open_dates.includes("2026-11-16"), false);
+  assert.deepEqual((await b.listBarbers(db, null)).find((x: any) => x.id === 1).schedule["1"], { start: "10:00", end: "14:00" });
+  assert.deepEqual(days.premium_dates, []);
+
+  // A barber taking premium requests: Sundays (off) have premium times only and are marked; working days aren't.
+  await b.updateBarberAvailability(db, admin, 1, { accepts_premium: true });
+  const premiumDays = await b.getAvailableDays(db, 1, NOW);
+  assert.equal(premiumDays.premium_dates.includes("2026-11-15"), true);
+  assert.equal(premiumDays.premium_dates.includes("2026-11-16"), false);
+  assert.ok(premiumDays.premium_dates.every((d: string) => premiumDays.open_dates.includes(d)));
+
+  // The barber picks which days off take premium requests: Monday off + premium, Sunday closed.
+  await b.updateBarberAvailability(db, admin, 1, { schedule: b.DEFAULT_SCHEDULE, premium_days: [1] });
+  assert.deepEqual((await b.getBarberAvailability(db, admin, 1)).premium_days, [1]);
+  const mon = await b.getAvailability(db, 1, "2026-11-16", NOW);
+  assert.equal(mon.slots.length, 14);
+  assert.ok(mon.slots.every((x: any) => x.kind === "premium"));
+  assert.match((await b.getAvailability(db, 1, "2026-11-15", NOW)).message!, /doesn't work that day/);
+  const picked = await b.getAvailableDays(db, 1, NOW);
+  assert.equal(picked.premium_dates.includes("2026-11-16"), true);
+  assert.equal(picked.open_dates.includes("2026-11-15"), false);
+  // Booking a Monday premium time needs the fee accepted and goes to the barber for approval.
+  await expectHttp(book(db, { date: "2026-11-16", time: "10:00" }), 400);
+  const req: any = await book(db, { date: "2026-11-16", time: "10:00", premium_ack: true });
+  assert.ok(req);
+  assert.deepEqual((await b.listBarbers(db, null)).find((x: any) => x.id === 1).premium_days, [1]);
+  // Barbers who don't take premium get nothing on days off, whatever their premium days say.
+  await b.updateBarberAvailability(db, admin, 1, { accepts_premium: false });
+  assert.equal((await b.getAvailability(db, 1, "2026-11-16", NOW)).slots.length, 0);
+  await expectHttp(b.updateBarberAvailability(db, admin, 1, { premium_days: [7] }), 400);
+});

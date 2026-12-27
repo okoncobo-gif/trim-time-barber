@@ -9,6 +9,8 @@ export interface Barber {
   email?: string | null; // only returned to the admin (for password reset links)
   max_days_ahead: number;
   accepts_premium: boolean;
+  schedule?: WeeklySchedule; // weekly hours (TT-047)
+  premium_days?: number[];   // days off open for premium requests (TT-047)
 }
 
 export type DayHours = { start: string; end: string } | null;
@@ -33,6 +35,7 @@ export interface BarberAvailability {
   schedule: WeeklySchedule;
   max_days_ahead: number;
   accepts_premium: boolean;
+  premium_days: number[]; // days off open for premium requests, 0 = Sunday (TT-047)
   time_off: TimeOff[];
   clashing_bookings?: number;
 }
@@ -52,6 +55,8 @@ export interface AvailableDays {
   max_date: string;
   max_days_ahead: number;
   open_dates: string[];
+  premium_dates?: string[];   // open days with only premium times (TT-047)
+  schedule?: WeeklySchedule;  // the barber's weekly hours (TT-047)
 }
 
 export type AppointmentStatus = 'pending' | 'confirmed' | 'cancelled';
