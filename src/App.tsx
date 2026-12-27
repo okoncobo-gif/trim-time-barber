@@ -96,6 +96,9 @@ function MyBooking({ initial, onClose }: { initial: { ref: string; phone: string
   const [booking, setBooking] = useState<CustomerBooking | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Opened from the link in a reminder text (/my-booking?b=...): no code or phone to type.
+  const [link] = useState(() => new URLSearchParams(window.location.search).get('b') ?? '');
+  const [viaLink, setViaLink] = useState(false);
 
   const run = async (fn: () => Promise<CustomerBooking>) => {
     setBusy(true);
@@ -104,23 +107,30 @@ function MyBooking({ initial, onClose }: { initial: { ref: string; phone: string
   };
 
   useEffect(() => {
-    if (initial) run(() => appointmentService.lookup(initial.ref, initial.phone));
+    if (link) {
+      run(async () => {
+        const found = await appointmentService.lookupByLink(link);
+        setRef(found.ref);
+        setViaLink(true);
+        return found;
+      });
+    } else if (initial) run(() => appointmentService.lookup(initial.ref, initial.phone));
   }, []);
 
   const cancel = () => {
     if (!confirm('Cancel this booking?')) return;
-    run(() => appointmentService.cancelBooking(ref, phone));
+    run(() => viaLink ? appointmentService.cancelByLink(link) : appointmentService.cancelBooking(ref, phone));
   };
-  const confirmComing = () => run(() => appointmentService.confirmAttendance(ref, phone));
+  const confirmComing = () => run(() => viaLink ? appointmentService.confirmByLink(link) : appointmentService.confirmAttendance(ref, phone));
 
   return (
     <Modal title="My booking" icon={<Ticket className="w-5 h-5 text-black/40" />} onClose={onClose}>
-      <form onSubmit={e => { e.preventDefault(); run(() => appointmentService.lookup(ref, phone)); }} className="space-y-4">
+      {!viaLink && <form onSubmit={e => { e.preventDefault(); run(() => appointmentService.lookup(ref, phone)); }} className="space-y-4">
         <p className="text-sm text-black/40">Enter the booking code you received and the phone number you booked with.</p>
         <input required placeholder="Booking code (e.g. 7KQ2MX)" value={ref} onChange={e => setRef(e.target.value)} className={`${inputClass} uppercase`} />
         <input required type="tel" placeholder="Phone number" value={phone} onChange={e => setPhone(e.target.value)} className={inputClass} />
         <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Checking...' : 'Check status'}</button>
-      </form>
+      </form>}
 
       {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
 

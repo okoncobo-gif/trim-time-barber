@@ -440,7 +440,21 @@ export function toE164(phone: string): string {
 }
 
 const publicUrl = () => (process.env.PUBLIC_URL || "").replace(/\/$/, "");
-const lookupHint = (ref: string) => `${publicUrl() ? `${publicUrl()} → ` : ""}My Booking, code ${ref}`;
+// A link in texts that opens the customer's booking with no typing: the
+// booking code plus a signature, so it works without the phone number but
+// can't be guessed from a code alone.
+async function bookingLinkSig(db: Db, app: { id: number; ref: string }) {
+  return (await sign(db, `booking-link:${app.id}:${app.ref}`)).slice(0, 16);
+}
+export async function bookingLink(db: Db, app: { id: number; ref: string }): Promise<string> {
+  return `${publicUrl()}/my-booking?b=${app.ref}-${await bookingLinkSig(db, app)}`;
+}
+// Where the reminder sends the customer to confirm.
+async function confirmHint(db: Db, app: { id: number; ref: string }): Promise<string> {
+  return publicUrl()
+    ? `tap ${await bookingLink(db, app)}`
+    : `open My Booking on our booking site and enter code ${app.ref}`;
+}
 
 // Every text starts with the shop's name (or its shorter name for texts).
 // Customers get texts only if they agreed to them on the booking form.
@@ -557,7 +571,7 @@ export async function runDueJobs(db: Db, now = Date.now()) {
         && await claim(db, app.id, "reminder_sent_at", now)) {
       // Q1: ask the customer to confirm they're still coming.
       await queueSms(db, app.id, "attendance_reminder", "customer", app.customer_phone,
-        `Reminder — ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""}. Please confirm you're still coming: ${lookupHint(app.ref)}.`);
+        `Reminder — ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""}. Please confirm you're still coming: ${await confirmHint(db, app)}`);
       result.reminded++;
     }
   }
@@ -1081,13 +1095,24 @@ export async function createAppointment(db: Db, body: any, now = Date.now()) {
   return publicView(db, await getApp(db, app.id), now);
 }
 
+// With no phone, `ref` can be the code-and-signature from a booking link (see bookingLink).
 async function findByRefAndPhone(db: Db, ref: unknown, phone: unknown) {
+  if (phone === undefined || phone === null) return findByLink(db, ref);
   const app = typeof ref === "string"
     ? await db.get(`${SELECT_APPOINTMENTS} WHERE a.ref = ?`, ref.trim().toUpperCase())
     : undefined;
   // Same message whether the code or the phone is wrong, so codes can't be probed.
   if (!app || typeof phone !== "string" || digits(app.customer_phone) !== digits(phone)) {
     throw new HttpError(404, "No booking found for that code and phone number");
+  }
+  return app;
+}
+
+async function findByLink(db: Db, link: unknown) {
+  const [ref, sig] = typeof link === "string" ? link.trim().split("-") : [];
+  const app = ref && sig ? await db.get(`${SELECT_APPOINTMENTS} WHERE a.ref = ?`, ref.toUpperCase()) : undefined;
+  if (!app || !sameText(sig, await bookingLinkSig(db, app))) {
+    throw new HttpError(404, "This booking link doesn't work. Enter your booking code and phone number instead.");
   }
   return app;
 }

@@ -66,6 +66,7 @@ const emailSender: booking.EmailSender | null = RESEND_API_KEY && EMAIL_FROM
     }
   : null;
 console.log(emailSender ? "Email: sending via Resend" : "Email: not configured, so password reset by email is off");
+if (!process.env.PUBLIC_URL) console.warn("PUBLIC_URL is not set, so reminder texts can't include a link to confirm");
 
 let delivering = false;
 const deliver = () => {
@@ -85,6 +86,9 @@ const runJobs = async () => {
 };
 setInterval(() => void runJobs(), 60_000).unref();
 
+// A customer finds their booking by code + phone, or by the link in their reminder text.
+const customerKey = (req: express.Request): [unknown, unknown] =>
+  req.body?.link ? [req.body.link, undefined] : [req.body?.ref, req.body?.phone ?? ""];
 const userOf = (req: express.Request) => booking.verifyToken(db, req.headers.authorization);
 const idOf = (req: express.Request) => Number(req.params.id);
 
@@ -155,9 +159,9 @@ async function startServer() {
 
   // Customer booking (no sign-in; a booking is identified by its code + phone number)
   app.post("/api/appointments", handle(req => booking.createAppointment(db, req.body), 201));
-  app.post("/api/bookings/lookup", handle(req => booking.lookupAppointment(db, req.body?.ref, req.body?.phone)));
-  app.post("/api/bookings/cancel", handle(req => booking.cancelByCustomer(db, req.body?.ref, req.body?.phone)));
-  app.post("/api/bookings/confirm", handle(req => booking.confirmAttendance(db, req.body?.ref, req.body?.phone)));
+  app.post("/api/bookings/lookup", handle(req => booking.lookupAppointment(db, ...customerKey(req))));
+  app.post("/api/bookings/cancel", handle(req => booking.cancelByCustomer(db, ...customerKey(req))));
+  app.post("/api/bookings/confirm", handle(req => booking.confirmAttendance(db, ...customerKey(req))));
 
   // Staff appointment management (admin: all; barber: own only)
   app.get("/api/appointments", handle(async req => booking.listAppointments(db, await userOf(req))));

@@ -159,6 +159,38 @@ test("Q1: customer confirms attendance within 24h; reminder SMS sent once", asyn
   await expectHttp(b.confirmAttendance(db, app.ref, "5551234567", dayBefore), 400);
 });
 
+test("reminder text links to the booking; the link confirms without code or phone", async () => {
+  const db = await setup();
+  process.env.PUBLIC_URL = "https://book.example.com/";
+  try {
+    const app = await book(db, { date: "2026-11-12", time: "10:00" });
+    await b.updateAppointment(db, marcus, await idOf(db, app.ref), { status: "confirmed" }, NOW);
+    const dayBefore = NOW + 25 * H;
+    await b.runDueJobs(db, dayBefore);
+    const body = (await msgs(db, "attendance_reminder"))[0].body;
+    const m = body.match(/https:\/\/book\.example\.com\/my-booking\?b=([A-Z0-9]+-[\w-]+)$/);
+    assert.ok(m, body);
+    const link = m[1];
+    assert.equal(link.split("-")[0], app.ref);
+
+    assert.equal((await b.lookupAppointment(db, link, undefined, dayBefore)).ref, app.ref);
+    await expectHttp(b.lookupAppointment(db, `${app.ref}-wrongsignature0`, undefined, dayBefore), 404);
+    await expectHttp(b.lookupAppointment(db, app.ref, undefined, dayBefore), 404); // code alone isn't enough
+    await expectHttp(b.lookupAppointment(db, link, "", dayBefore), 404); // a link isn't a code
+    assert.equal((await b.confirmAttendance(db, link, undefined, dayBefore)).customer_confirmed, true);
+  } finally {
+    delete process.env.PUBLIC_URL;
+  }
+});
+
+test("without PUBLIC_URL the reminder says where to confirm", async () => {
+  const db = await setup();
+  const app = await book(db, { date: "2026-11-12", time: "10:00" });
+  await b.updateAppointment(db, marcus, await idOf(db, app.ref), { status: "confirmed" }, NOW);
+  await b.runDueJobs(db, NOW + 25 * H);
+  assert.match((await msgs(db, "attendance_reminder"))[0].body, new RegExp(`My Booking on our booking site and enter code ${app.ref}$`));
+});
+
 test("barber sees only own bookings, approves, reschedules; can't edit customer details", async () => {
   const db = await setup();
   await b.updateBarber(db, admin, 1, { password: "marcus1" });

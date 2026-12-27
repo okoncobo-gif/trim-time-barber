@@ -65,6 +65,10 @@ export const appointmentService = {
   lookup: (ref: string, phone: string) => api<CustomerBooking>('POST', '/api/bookings/lookup', { ref, phone }),
   cancelBooking: (ref: string, phone: string) => api<CustomerBooking>('POST', '/api/bookings/cancel', { ref, phone }),
   confirmAttendance: (ref: string, phone: string) => api<CustomerBooking>('POST', '/api/bookings/confirm', { ref, phone }),
+  // Same three, with the link from a reminder text in place of code + phone.
+  lookupByLink: (link: string) => api<CustomerBooking>('POST', '/api/bookings/lookup', { link }),
+  cancelByLink: (link: string) => api<CustomerBooking>('POST', '/api/bookings/cancel', { link }),
+  confirmByLink: (link: string) => api<CustomerBooking>('POST', '/api/bookings/confirm', { link }),
 
   getAvailability: (barberId: number, date: string) =>
     api<DaySlots>('GET', `/api/availability?barber_id=${barberId}&date=${encodeURIComponent(date)}`),
