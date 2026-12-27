@@ -119,9 +119,14 @@ function MyBooking({ initial, onClose }: { initial: { ref: string; phone: string
     } else if (initial) run(() => appointmentService.lookup(initial.ref, initial.phone));
   }, []);
 
+  const [justCancelled, setJustCancelled] = useState(false);
   const cancel = () => {
     if (!confirm('Cancel this booking?')) return;
-    run(() => viaLink ? appointmentService.cancelByLink(link) : appointmentService.cancelBooking(ref, phone));
+    run(async () => {
+      const done = await (viaLink ? appointmentService.cancelByLink(link) : appointmentService.cancelBooking(ref, phone));
+      setJustCancelled(true);
+      return done;
+    });
   };
   const confirmComing = () => run(() => viaLink ? appointmentService.confirmByLink(link) : appointmentService.confirmAttendance(ref, phone));
 
@@ -147,6 +152,16 @@ function MyBooking({ initial, onClose }: { initial: { ref: string; phone: string
             {booking.barber_phone && <a href={`sms:${booking.barber_phone}`} className="underline text-black/60">· text {booking.barber_phone}</a>}
           </p>
           {booking.premium && <p className="text-sm text-violet-700">Premium request · +${booking.premium_fee}, paid at the shop</p>}
+          {booking.status === 'cancelled' && (
+            <div className="space-y-3">
+              <p className="text-sm text-black/60">
+                {justCancelled
+                  ? `Your booking is cancelled and your barber has been told.${booking.sms_consent ? ' We\'ve also texted you a confirmation.' : ''}`
+                  : 'This booking is cancelled.'}
+              </p>
+              <button onClick={onClose} className={primaryButton}>Book again</button>
+            </div>
+          )}
           {booking.status === 'pending' && (
             <p className="text-sm text-black/50">Your barber hasn't approved this booking yet. Check back here for confirmation.</p>
           )}

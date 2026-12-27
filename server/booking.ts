@@ -458,6 +458,9 @@ async function confirmHint(db: Db, app: { id: number; ref: string }): Promise<st
     : `open My Booking on our booking site and enter code ${app.ref}`;
 }
 
+// Where a cancelled customer can book again.
+const rebookHint = () => publicUrl() ? `Book again anytime: ${publicUrl()}` : "Book again anytime on our booking site.";
+
 // Every text starts with the shop's name (or its shorter name for texts).
 // Customers get texts only if they agreed to them on the booking form.
 async function queueSms(db: Db, appointmentId: number | null, kind: string, toRole: string, phone: string | null | undefined, body: string) {
@@ -1178,6 +1181,9 @@ export async function cancelByCustomer(db: Db, ref: unknown, phone: unknown, now
   if (done.changes === 1) {
     await queueSms(db, app.id, "cancelled", "barber", (await barberOf(db, app.barber_id))?.phone,
       `${app.customer_name} cancelled ${when(app)}.`);
+    // The customer's own record that it went through (opted-in numbers only, like every customer text).
+    await queueSms(db, app.id, "cancelled", "customer", app.customer_phone,
+      `Your appointment ${when(app)}${app.barber_name ? ` with ${app.barber_name}` : ""} is cancelled, as you asked. ${rebookHint()}`);
   }
   return lookupAppointment(db, ref, phone, now);
 }
@@ -1302,7 +1308,8 @@ export async function updateAppointment(db: Db, user: SessionUser | null, id: nu
   const updated = await getApp(db, id);
   const phone = updated.customer_phone;
   if (status === "cancelled" && app.status !== "cancelled") {
-    await queueSms(db, id, "cancelled", "customer", phone,
+    // No text for a booking whose time has already come (staff tidying up a no-show).
+    if (await hoursUntil(db, app, now) > 0) await queueSms(db, id, "cancelled", "customer", phone,
       `Sorry — your appointment ${when(app)} has been cancelled. Please book again or call the shop.`);
   } else if (moved || rescheduled) {
     const what = moved && rescheduled

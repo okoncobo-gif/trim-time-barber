@@ -176,6 +176,8 @@ Replace `https://YOUR-ADDRESS` with the site's final address.
      (Registered in Dec 2026 as "https://YOUR-ADDRESS → My Booking, code K7Q2XM". Since Dec 26 the link opens the booking directly; same purpose and site.)
   4. Most Faded Barbershop: Your appointment Sat, Jan 10, 2:00 PM has been moved to Sam. Code K7Q2XM.
   5. Most Faded Barbershop: Sorry — your appointment Sat, Jan 10, 2:00 PM has been cancelled. Please book again or call the shop.
+  6. Most Faded Barbershop: Your appointment Sat, Jan 10, 2:00 PM with Chris is cancelled, as you asked. Book again anytime: https://YOUR-ADDRESS
+     (Added Dec 27, 2026, when the customer cancels online. Same kind of text as sample 5, already covered by the campaign's "cancelled" texts.)
 - **Opt-out, help:** STOP and HELP are handled by Twilio's built-in opt-out on the number.
 
 ## 5. Before going public
