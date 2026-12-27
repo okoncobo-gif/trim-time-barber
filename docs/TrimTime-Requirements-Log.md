@@ -48,8 +48,8 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 |---|---|---|---|
 | Booking request received (manual mode, or any premium request) | ✓ incl. barber mobile | ✓ new request | |
 | Booking confirmed (by barber/admin, auto mode, or the deadline) | ✓ | | |
-| Booking cancelled by staff | ✓ | | |
-| Booking cancelled by customer | | ✓ | |
+| Booking cancelled by staff (only while the appointment is still ahead) | ✓ | | |
+| Booking cancelled by customer | ✓ with a link to book again | ✓ | |
 | Booking moved to another barber | ✓ | ✓ (new barber) | |
 | Booking rescheduled | ✓ | | |
 | Attendance reminder (within 24h) | ✓ | | |
@@ -127,4 +127,5 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | #21, #22 |
 | 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed | #23 |
 | 2026-12-27 | Each barber's own hours shown under the booking calendar and in Manage Barbers, with a note that they can differ from the shop's opening hours; barbers choose which days off take premium requests (Sunday by default); premium-only days marked purple on the calendar; Barber Availability warns about unsaved changes and before switching barber (TT-047) | #24 |
-| 2026-12-27 | Premium times on the booking form stand apart: their own purple panel with a star, "+$fee each", and "Premium +$fee" on every premium time; regular times labeled "Standard times" when both show (TT-047, owner request) | this PR |
+| 2026-12-27 | Premium times on the booking form stand apart: their own purple panel with a star, "+$fee each", and "Premium +$fee" on every premium time; regular times labeled "Standard times" when both show (TT-047, owner request) | #25 |
+| 2026-12-27 | Customer cancels online: they get a cancellation text (opted-in numbers only) with a link to book again, and My Booking says the booking is cancelled, the barber was told, and offers Book again. Staff cancels still text the customer, but not for a booking whose time has passed (owner request) | this PR |

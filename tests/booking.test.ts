@@ -1019,3 +1019,41 @@ test("TT-047: a barber's own working days open on their calendar, whatever the s
   assert.equal((await b.getAvailability(db, 1, "2026-11-16", NOW)).slots.length, 0);
   await expectHttp(b.updateBarberAvailability(db, admin, 1, { premium_days: [7] }), 400);
 });
+
+test("customer cancels: they get a text with a link to book again, only if they opted in", async () => {
+  const db = await setup();
+  await b.updateBarber(db, admin, 1, { phone: "555-777-0001" });
+  process.env.PUBLIC_URL = "https://mostfaded.example/";
+  try {
+    const opted = await book(db, { date: "2026-11-12", time: "10:00" });
+    await b.cancelByCustomer(db, opted.ref, "5551234567", NOW);
+    const sent = await msgs(db, "cancelled");
+    const toCustomer = sent.filter((m: any) => m.to_role === "customer");
+    assert.equal(toCustomer.length, 1);
+    assert.match(toCustomer[0].body, /Your appointment Thu, Nov 12, 10:00 AM with \w+ is cancelled, as you asked\. Book again anytime: https:\/\/mostfaded\.example$/);
+    assert.equal(sent.filter((m: any) => m.to_role === "barber").length, 1);
+
+    const quiet = await book(db, { date: "2026-11-12", time: "11:00", sms_consent: false });
+    await b.cancelByCustomer(db, quiet.ref, "5551234567", NOW);
+    assert.equal((await msgs(db, "cancelled")).filter((m: any) => m.to_role === "customer").length, 1);
+    assert.equal((await msgs(db, "cancelled")).filter((m: any) => m.to_role === "barber").length, 2);
+  } finally {
+    delete process.env.PUBLIC_URL;
+  }
+  const db2 = await setup();
+  const plain = await book(db2, { date: "2026-11-12", time: "10:00" });
+  await b.cancelByCustomer(db2, plain.ref, "5551234567", NOW);
+  assert.match((await msgs(db2, "cancelled")).find((m: any) => m.to_role === "customer").body, /Book again anytime on our booking site\.$/);
+});
+
+test("staff cancel texts the customer, but not for a booking whose time has passed", async () => {
+  const db = await setup();
+  const soon = await book(db, { date: "2026-11-11", time: "14:00" });
+  await b.updateAppointment(db, admin, await idOf(db, soon.ref), { status: "cancelled" }, NOW);
+  assert.equal((await msgs(db, "cancelled")).filter((m: any) => m.to_role === "customer").length, 1);
+
+  const past = await book(db, { date: "2026-11-11", time: "15:00" });
+  const later = Date.UTC(2026, 10, 11, 22, 0); // 4 PM Chicago, an hour after it
+  await b.updateAppointment(db, admin, await idOf(db, past.ref), { status: "cancelled" }, later);
+  assert.equal((await msgs(db, "cancelled")).filter((m: any) => m.to_role === "customer").length, 1);
+});
