@@ -119,4 +119,5 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-24 | Text opt-in on the booking form is easier to see: its own "Get text updates (optional)" panel with a larger box, green when on. One reminder before booking without texts. Consent wording, links and the unchecked default are unchanged | #18 |
 | 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | #19 |
 | 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | #20 |
-| 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | this PR |
+| 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | #21, #22 |
+| 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed | this PR |

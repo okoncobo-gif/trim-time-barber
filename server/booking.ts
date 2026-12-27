@@ -206,6 +206,7 @@ export async function initDb(db: Db) {
   // Customer agreed to get texts about this booking. Bookings made before the
   // form asked are treated as agreed, since that form said they'd be texted.
   await addColumnIfMissing(db, "appointments", "sms_consent", "INTEGER DEFAULT 1");
+  await addColumnIfMissing(db, "messages", "sending_at", "TEXT");                // when a send started (to spot interrupted sends)
 
   for (const row of await db.all("SELECT id FROM appointments WHERE ref IS NULL")) {
     await db.run("UPDATE appointments SET ref = ? WHERE id = ?", await newRef(db), row.id);
@@ -482,7 +483,20 @@ export type SmsSender = (to: string, body: string) => Promise<void>;
 
 // Sends queued messages. With no sender configured they're marked 'not_sent'
 // (kept in the log so the admin can see them).
-export async function deliverQueued(db: Db, sender: SmsSender | null) {
+// A send still "sending" after this long was cut off (Cloud Run can pause or
+// stop the app mid-send). It is tried once more, then marked failed.
+const STUCK_SEND_MS = 10 * 60_000;
+const RETRY_NOTE = "Retried after an interrupted send";
+
+export async function deliverQueued(db: Db, sender: SmsSender | null, now = Date.now()) {
+  const stuckBefore = nowIso(now - STUCK_SEND_MS);
+  await db.run(`UPDATE messages SET status = 'failed', error = 'Interrupted while sending, twice; check Twilio before resending'
+    WHERE status = 'sending' AND sending_at < ? AND error = ?`, stuckBefore, RETRY_NOTE);
+  await db.run(`UPDATE messages SET status = 'queued', error = ?
+    WHERE status = 'sending' AND sending_at < ? AND error IS NULL`, RETRY_NOTE, stuckBefore);
+  // Sends cut off before send times were kept: shown as failed, not resent late.
+  await db.run(`UPDATE messages SET status = 'failed', error = 'Interrupted while sending; not resent'
+    WHERE status = 'sending' AND sending_at IS NULL`);
   const queued = await db.all("SELECT * FROM messages WHERE status = 'queued' ORDER BY id LIMIT 50");
   for (const m of queued) {
     if (!sender) {
@@ -490,7 +504,7 @@ export async function deliverQueued(db: Db, sender: SmsSender | null) {
       continue;
     }
     // Claim it first, so two app instances never send the same text.
-    const claimed = await db.run("UPDATE messages SET status = 'sending' WHERE id = ? AND status = 'queued'", m.id);
+    const claimed = await db.run("UPDATE messages SET status = 'sending', sending_at = ? WHERE id = ? AND status = 'queued'", nowIso(now), m.id);
     if (claimed.changes !== 1) continue;
     try {
       await sender(m.to_phone, m.body);
