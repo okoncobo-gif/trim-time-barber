@@ -1,8 +1,10 @@
 # TrimTime — Requirements & Decisions Log
 
-Working notes for the BRD. Ticket IDs refer to `TrimTime-Tracker.xlsx`. Last updated 2026-12-27.
+Working notes for the BRD. Ticket IDs refer to `TrimTime-Tracker.xlsx`. Last updated 2026-12-28.
 
 **Status: MVP live since 2026-12-24** for Most Faded Barbershop, on the Cloud Run address (a shop-named address is post-MVP). The owner's test booking worked end to end that day: the barber got the new booking text and the customer got the "pending barber confirmation" text. What shipped is in the change history below; what comes next is under Post-MVP follow-ups.
+
+**Since launch (2026-12-25 to 2026-12-27):** reminder texts link straight to a confirm button, texts send reliably from the scheduled job, each barber's own hours and premium days off show at booking, premium times stand apart, and customers get a text when they cancel online. The owner tested these live on 2026-12-27: reminder with confirm link, confirm, cancel, and the customer and barber cancellation texts all worked.
 
 ## Product
 Online booking for a barbershop: customers book a barber and time slot; barbers approve and manage their own bookings; the admin manages the whole shop.
@@ -83,12 +85,14 @@ Staff sign out with the **Sign out** button at the top of every staff page. It e
 | Item | Status |
 |---|---|
 | Saved bookings in Cloud SQL PostgreSQL (TT-001) | Done 2026-12-13 (PR #5) |
-| Scheduled job for reminders and auto-approval (TT-028) | Set up; JOB_TOKEN on Cloud Run (checked 2026-12-20) |
+| Scheduled job for reminders and auto-approval (TT-028) | Running every 5 minutes, confirmed 2026-12-26 |
+| `PUBLIC_URL` set, so reminder texts carry the confirm link | Confirmed 2026-12-26 |
 | Twilio keys on Cloud Run (TT-027) | Done 2026-12-20 |
 | US SMS registration, A2P 10DLC (TT-029) | Approved 2026-12-20 |
 | Shop details and policy pages (/terms, /sms-terms, /privacy) | Done 2026-12-19 (PR #6 to #8) |
 | Default admin password replaced (TT-036) | Done 2026-12-24 |
 | End-to-end test booking with texts | Passed 2026-12-24 |
+| Reminder, confirm and cancel texts tested live | Passed 2026-12-27 |
 | Shop-named web address (TT-041) | On hold; launched on the Cloud Run address |
 
 ## Post-MVP follow-ups
@@ -124,8 +128,10 @@ Tracked as tickets in `TrimTime-Tracker.xlsx` and in the Claude Doc "TrimTime po
 | 2026-12-24 | Text opt-in on the booking form is easier to see: its own "Get text updates (optional)" panel with a larger box, green when on. One reminder before booking without texts. Consent wording, links and the unchecked default are unchanged | #18 |
 | 2026-12-24 | **MVP live.** Test booking passed end to end with texts. Records updated; post-MVP follow-ups logged (TT-019, TT-041 to TT-045) | #19 |
 | 2026-12-25 | Post-MVP follow-up logged: TT-046, the awaiting-approval count links to the pending bookings | #20 |
-| 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking | #21, #22 |
-| 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed | #23 |
+| 2026-12-26 | Reminder text links straight to the booking (signed link, no code or phone to type) with the confirm button; without `PUBLIC_URL` it says to enter the code under My Booking. #22 fixed about 1 in 5 links not opening (TT-048) | #21, #22 |
+| 2026-12-27 | Texts send reliably from the scheduled job: the job sends queued texts before it answers (Cloud Run can pause the app after), and a send cut off midway is retried once after 10 minutes, then shown as failed (TT-049) | #23 |
 | 2026-12-27 | Each barber's own hours shown under the booking calendar and in Manage Barbers, with a note that they can differ from the shop's opening hours; barbers choose which days off take premium requests (Sunday by default); premium-only days marked purple on the calendar; Barber Availability warns about unsaved changes and before switching barber (TT-047) | #24 |
 | 2026-12-27 | Premium times on the booking form stand apart: their own purple panel with a star, "+$fee each", and "Premium +$fee" on every premium time; regular times labeled "Standard times" when both show (TT-047, owner request) | #25 |
-| 2026-12-27 | Customer cancels online: they get a cancellation text (opted-in numbers only) with a link to book again, and My Booking says the booking is cancelled, the barber was told, and offers Book again. Staff cancels still text the customer, but not for a booking whose time has passed (owner request) | this PR |
+| 2026-12-27 | Customer cancels online: they get a cancellation text (opted-in numbers only) with a link to book again, and My Booking says the booking is cancelled, the barber was told, and offers Book again. Staff cancels still text the customer, but not for a booking whose time has passed (owner request, TT-050) | #26 |
+| 2026-12-27 | Owner's live tests passed: reminder with confirm link, confirm, cancel, customer and barber cancellation texts | — |
+| 2026-12-28 | Records updated for the enhancements since launch | this PR |

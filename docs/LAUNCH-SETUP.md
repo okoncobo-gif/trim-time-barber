@@ -1,6 +1,6 @@
 # TrimTime launch setup
 
-**Status 2026-12-24: MVP live.** Done: shop details (step 0), database (step 1, Dec 13), scheduled job (step 2, JOB_TOKEN set by Dec 20), Twilio keys and A2P registration (step 4, Dec 20), admin password (step 5, Dec 24). Not done, post-MVP: email (step 3, waits for the shop domain, planned with Brevo) and the shop-named web address. The follow-up list is in [TrimTime-Requirements-Log.md](TrimTime-Requirements-Log.md#post-mvp-follow-ups).
+**Status 2026-12-28: MVP live since Dec 24.** Done: shop details (step 0), database (step 1, Dec 13), scheduled job (step 2, running every 5 minutes, confirmed Dec 26), `PUBLIC_URL` for confirm links in reminders (confirmed Dec 26), Twilio keys and A2P registration (step 4, Dec 20), admin password (step 5, Dec 24). Not done, post-MVP: email (step 3, waits for the shop domain, planned with Brevo) and the shop-named web address. The follow-up list is in [TrimTime-Requirements-Log.md](TrimTime-Requirements-Log.md#post-mvp-follow-ups).
 
 These are the steps that need your Google Cloud, Twilio and email accounts. The code is ready for each one. Until a step is done, the app keeps working the way it does today.
 
